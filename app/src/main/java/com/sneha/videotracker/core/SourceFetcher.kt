@@ -52,6 +52,10 @@ class SourceFetcher(
                 val feed = FeedParser.parse(page.body, page.url)
                 return ResolvedSource(SourceType.FEED, page.url, feed.title ?: hostOf(page.url))
             }
+            Gamma.config(page.body, page.url)?.let { cfg ->
+                val items = Gamma.latest(client, cfg, 5)
+                if (items.isNotEmpty()) return ResolvedSource(SourceType.GAMMA, page.url, HtmlScanner.siteName(page.body, page.url).let(::cleanSiteName))
+            }
             for (feedUrl in HtmlScanner.discoverFeeds(page.body, page.url)) {
                 val feed = runCatching { get(feedUrl) }.getOrNull() ?: continue
                 if (!FeedParser.looksLikeFeed(feed.body, feed.contentType)) continue
@@ -83,12 +87,39 @@ class SourceFetcher(
         when (type) {
             SourceType.FEED -> FeedParser.parse(page.body, page.url).items
             SourceType.SCRAPE -> HtmlScanner.scrapeVideos(page.body, page.url)
+            SourceType.GAMMA -> {
+                // The search key in the page expires, so read a fresh one on every refresh
+                val cfg = Gamma.config(page.body, page.url) ?: throw SourceException("Site layout changed: video search not found")
+                Gamma.latest(client, cfg)
+            }
         }
     } catch (e: IOException) {
         throw SourceException("Couldn't reach ${hostOf(fetchUrl)}: ${e.message}")
     }
 
+    /** Loads the details (and any public playable streams) for one video page. */
+    fun details(link: String, fallbackTitle: String): VideoDetails {
+        YouTube.videoId(link)?.let { id ->
+            return VideoDetails(pageUrl = link, title = fallbackTitle, thumbnail = YouTube.thumbnail(id), siteName = "YouTube", youTubeId = id)
+        }
+        try {
+            val page = get(link)
+            Gamma.clipIdFromUrl(page.url)?.let { clip ->
+                Gamma.config(page.body, page.url)?.let { cfg ->
+                    Gamma.details(client, cfg, clip, link)?.let { return it }
+                }
+            }
+            val d = DetailsExtractor.extract(page.body, page.url)
+            return d.copy(pageUrl = link, title = d.title.ifBlank { fallbackTitle })
+        } catch (e: IOException) {
+            throw SourceException("Couldn't reach ${hostOf(link)}: ${e.message}")
+        }
+    }
+
     companion object {
+        /** "Taboo Porn Videos | Puretaboo" -> "Puretaboo" style clean-up for page titles used as names. */
+        fun cleanSiteName(name: String): String = name.split(" | ", " - ").last().trim().ifBlank { name }
+
         const val BROWSER_UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
         const val APP_UA = "VideoTracker/1.0 (Android)"

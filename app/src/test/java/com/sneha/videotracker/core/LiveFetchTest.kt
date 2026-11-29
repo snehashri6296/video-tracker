@@ -29,5 +29,16 @@ class LiveFetchTest {
         check(url!!)
     }
 
+    /** -Ddetails=<video page url> prints what the details screen would get. */
+    @Test fun customDetails() {
+        val url = System.getProperty("details")
+        assumeTrue(!url.isNullOrBlank())
+        url!!.split(" ").filter { it.isNotBlank() }.forEach { u ->
+            val d = fetcher.details(u, "fallback")
+            println("DETAILS $u\n   title='${d.title}' site=${d.siteName} date=${d.publishedAt} dur=${d.durationSeconds}\n   people=${d.performers} tags=${d.tags.take(6)}\n   desc=${d.description?.take(120)}\n   thumb=${d.thumbnail}\n   streams=${d.streams.map { it.label + " " + it.url.take(90) }}\n   download=${d.downloadUrl?.take(100)}")
+            assertTrue("no streams for $u", d.streams.isNotEmpty())
+        }
+    }
+
     @Test fun websiteDiscovery() = check("https://www.theverge.com")
 }

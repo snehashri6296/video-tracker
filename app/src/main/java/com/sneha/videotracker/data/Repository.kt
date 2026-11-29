@@ -18,15 +18,27 @@ class Repository(private val dao: TrackerDao, private val fetcher: SourceFetcher
 
     val sources = dao.observeSources()
     val videos = dao.observeVideos()
+    val favorites = dao.observeFavorites()
+    val networks = dao.observeNetworks()
+
+    fun video(sourceId: Long, key: String) = dao.observeVideo(sourceId, key)
+    suspend fun toggleFavorite(sourceId: Long, key: String) = dao.toggleFavorite(sourceId, key)
+    suspend fun details(link: String, title: String) = withContext(Dispatchers.IO) { fetcher.details(link, title) }
+
+    suspend fun createNetwork(name: String, logo: String?) = dao.insertNetwork(NetworkEntity(name = name.trim(), logoUrl = logo))
+    suspend fun updateNetwork(n: NetworkEntity) = dao.updateNetwork(n)
+    suspend fun deleteNetwork(id: Long) { dao.ungroupNetwork(id); dao.deleteNetworkRow(id) }
+    suspend fun setSourceNetwork(sourceId: Long, networkId: Long?) = dao.setSourceNetwork(sourceId, networkId)
+    suspend fun networkThumbnails(id: Long) = dao.networkThumbnails(id)
 
     /** Resolves and saves a pasted URL, then loads its current videos (not marked NEW). Returns its name. */
-    suspend fun addSource(input: String): String = withContext(Dispatchers.IO) {
+    suspend fun addSource(input: String, networkId: Long? = null): String = withContext(Dispatchers.IO) {
         val resolved = fetcher.resolve(input)
         dao.sourceByFetchUrl(resolved.fetchUrl)?.let { throw SourceException("Already tracking \"${it.name}\"") }
         val now = System.currentTimeMillis()
         val id = dao.insertSource(
             SourceEntity(inputUrl = input.trim(), fetchUrl = resolved.fetchUrl, type = resolved.type.name,
-                name = resolved.name, addedAt = now, lastRefreshedAt = now)
+                name = resolved.name, addedAt = now, lastRefreshedAt = now, networkId = networkId)
         )
         val items = runCatching { fetcher.fetch(resolved.type, resolved.fetchUrl) }.getOrDefault(emptyList())
         dao.insertVideos(items.map { it.toEntity(id, now, isNew = false) })

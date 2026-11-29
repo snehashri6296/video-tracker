@@ -1,0 +1,168 @@
+package com.sneha.videotracker.ui
+
+import android.text.format.DateUtils
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.sneha.videotracker.data.CardSize
+import com.sneha.videotracker.data.LayoutMode
+import com.sneha.videotracker.data.LayoutPrefs
+import com.sneha.videotracker.data.VideoWithSource
+
+/** Renders groups of videos as a list, compact list or grid. One grid handles all three so headers can span. */
+@Composable
+fun VideoCollection(
+    groups: List<VideoGroup>,
+    layout: LayoutPrefs,
+    empty: String,
+    onOpen: (VideoWithSource) -> Unit,
+    onFavorite: (VideoWithSource) -> Unit,
+) {
+    val columns = when (layout.mode) {
+        LayoutMode.GRID -> GridCells.Adaptive(when (layout.size) { CardSize.SMALL -> 120.dp; CardSize.MEDIUM -> 170.dp; CardSize.LARGE -> 260.dp })
+        else -> GridCells.Fixed(1)
+    }
+    val gap = if (layout.mode == LayoutMode.COMPACT) 6.dp else 10.dp
+    LazyVerticalGrid(
+        columns = columns,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(gap),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (groups.all { it.videos.isEmpty() }) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(empty, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
+            }
+        }
+        groups.filter { it.videos.isNotEmpty() }.forEach { g ->
+            if (g.title != null) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "header:${g.title}") {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)) {
+                        Logo(g.logo, g.title, 28.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("${g.title} (${g.videos.size})", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+            items(g.videos, key = { "${g.title}|${it.video.sourceId}|${it.video.videoKey}" }) { v ->
+                when (layout.mode) {
+                    LayoutMode.GRID -> GridCard(v, layout.size, { onOpen(v) }, { onFavorite(v) })
+                    LayoutMode.LIST -> RowCard(v, compact = false, layout.size, { onOpen(v) }, { onFavorite(v) })
+                    LayoutMode.COMPACT -> RowCard(v, compact = true, layout.size, { onOpen(v) }, { onFavorite(v) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Logo(url: String?, name: String, size: Dp) {
+    Box(
+        Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (url != null) AsyncImage(url, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else Text(name.take(1).uppercase(), color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun Thumb(v: VideoWithSource, modifier: Modifier, onFavorite: () -> Unit, showHeart: Boolean = true) {
+    Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        val t = v.video.thumbnail
+        if (t != null) AsyncImage(t, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else Icon(Icons.Filled.PlayArrow, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (v.video.isNew) {
+            Text(
+                "NEW", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onError,
+                modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
+                    .background(MaterialTheme.colorScheme.error, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        if (showHeart) {
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(4.dp).size(30.dp).clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f)).clickable(onClick = onFavorite),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (v.video.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = if (v.video.isFavorite) "Remove from favourites" else "Add to favourites",
+                    tint = if (v.video.isFavorite) Color(0xFFFF5252) else Color.White, modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun whenText(v: VideoWithSource): String {
+    val t = v.video.publishedAt ?: v.video.firstSeenAt
+    return (if (v.video.publishedAt != null) "" else "Found ") +
+        DateUtils.getRelativeTimeSpanString(t, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+}
+
+@Composable
+private fun RowCard(v: VideoWithSource, compact: Boolean, size: CardSize, onClick: () -> Unit, onFavorite: () -> Unit) {
+    val thumbW = if (compact) when (size) { CardSize.SMALL -> 72.dp; CardSize.MEDIUM -> 96.dp; CardSize.LARGE -> 128.dp }
+    else when (size) { CardSize.SMALL -> 110.dp; CardSize.MEDIUM -> 140.dp; CardSize.LARGE -> 190.dp }
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(Modifier.padding(if (compact) 6.dp else 8.dp), verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Top) {
+            Thumb(v, Modifier.width(thumbW), onFavorite, showHeart = !compact)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(v.video.title, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
+                    maxLines = if (compact) 1 else 3, overflow = TextOverflow.Ellipsis)
+                if (!compact) Spacer(Modifier.height(4.dp))
+                Text(
+                    if (compact) "${v.networkName ?: v.sourceName} · ${whenText(v)}" else v.networkName?.let { "$it · ${v.sourceName}" } ?: v.sourceName,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (!compact) Text(whenText(v), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (compact) {
+                IconButton(onClick = onFavorite) {
+                    Icon(if (v.video.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "Favourite",
+                        tint = if (v.video.isFavorite) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GridCard(v: VideoWithSource, size: CardSize, onClick: () -> Unit, onFavorite: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Column {
+            Thumb(v, Modifier.fillMaxWidth(), onFavorite)
+            Column(Modifier.padding(8.dp)) {
+                Text(v.video.title, style = if (size == CardSize.SMALL) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(v.networkName ?: v.sourceName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (size != CardSize.SMALL) Text(whenText(v), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}

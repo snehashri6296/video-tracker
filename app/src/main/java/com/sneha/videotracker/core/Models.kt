@@ -1,6 +1,11 @@
 package com.sneha.videotracker.core
 
-enum class SourceType { FEED, SCRAPE }
+enum class SourceType {
+    FEED,
+    SCRAPE,
+    /** Sites on the Gamma/Adult Time platform: the page is JS-rendered from a public Algolia search index. */
+    GAMMA,
+}
 
 /** One video found in a feed or on a page. [key] is stable across refreshes (used for dedupe). */
 data class FeedItem(
@@ -18,4 +23,29 @@ data class ResolvedSource(
     val type: SourceType,
     val fetchUrl: String,
     val name: String,
+)
+
+data class Stream(val url: String, val label: String, val isHls: Boolean = url.contains(".m3u8")) {
+    /** Rough vertical resolution parsed from the label/URL, used to sort qualities. */
+    val height: Int get() =
+        Regex("""(\d{3,4})p""").find(label)?.groupValues?.get(1)?.toIntOrNull()
+            ?: Regex("""\d{3,4}x(\d{3,4})""").find(label)?.groupValues?.get(1)?.toIntOrNull()
+            ?: if (label.contains("4k", true)) 2160 else 0
+}
+
+data class VideoDetails(
+    val pageUrl: String,
+    val title: String,
+    val description: String? = null,
+    val thumbnail: String? = null,
+    val publishedAt: Long? = null,
+    val siteName: String? = null,
+    val performers: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val durationSeconds: Long? = null,
+    /** Playable streams, best first. On paysites these are usually public trailers. */
+    val streams: List<Stream> = emptyList(),
+    /** A direct file (not HLS) that DownloadManager can save, or null. */
+    val downloadUrl: String? = null,
+    val youTubeId: String? = null,
 )

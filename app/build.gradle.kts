@@ -13,8 +13,8 @@ android {
         applicationId = "com.sneha.videotracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "2.0"
     }
     buildTypes {
         release { isMinifyEnabled = false }
@@ -25,6 +25,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
@@ -34,6 +35,7 @@ tasks.withType<Test> {
     // Pass -Dlive=true to Gradle to run the network tests against real feeds.
     systemProperty("live", System.getProperty("live") ?: "false")
     systemProperty("url", System.getProperty("url") ?: "")
+    systemProperty("details", System.getProperty("details") ?: "")
     testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
 }
 
@@ -53,6 +55,13 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.jsoup)
     implementation(libs.coil.compose)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.ui)
+    implementation(libs.datastore.preferences)
 
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }
