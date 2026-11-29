@@ -80,4 +80,22 @@ class FeedParserTest {
         assertEquals("Embed one", vids[0].title)
         assertEquals("https://site.test/p.jpg", vids[2].thumbnail)
     }
+
+    @Test fun galleryCards() {
+        val card = { id: Int, date: String -> """
+            <figure><a href="/video/watch/$id/clip-$id?ref=1"><picture><img src="data:image/svg+xml,x"
+               data-srcset="https://img.test/$id/320.jpg 320w,https://img.test/$id/640.jpg 640w,https://img.test/$id/960.jpg 960w"></picture></a>
+             <figcaption><span class="title"><a href="/video/watch/$id/clip-$id?ref=1">Clip number $id</a></span>
+             <span class="date">$date</span></figcaption></figure>""" }
+        val html = "<html><body><a href='/video/gallery'>Videos</a><a href='/join'>Join</a>" +
+            card(1, "Nov 20, 2026") + card(2, "Nov 13, 2026") + "</body></html>"
+        val vids = HtmlScanner.scrapeVideos(html, "https://site.test/video/gallery?x=1")
+        assertEquals(2, vids.size)
+        assertEquals("Clip number 1", vids[0].title)
+        assertEquals("https://site.test/video/watch/1/clip-1?ref=1", vids[0].link)
+        assertEquals("https://img.test/1/640.jpg", vids[0].thumbnail)
+        assertEquals(Dates.parse("Nov 20, 2026"), vids[0].publishedAt)
+        assertNotNull(vids[1].publishedAt)
+        assertTrue(vids[0].publishedAt!! > vids[1].publishedAt!!)
+    }
 }

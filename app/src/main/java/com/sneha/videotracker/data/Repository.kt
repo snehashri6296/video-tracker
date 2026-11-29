@@ -54,7 +54,11 @@ class Repository(private val dao: TrackerDao, private val fetcher: SourceFetcher
         val failed = mutableListOf<String>()
         for ((s, result) in fetched) {
             result.onSuccess { items ->
-                newCount += dao.insertVideos(items.map { it.toEntity(s.id, now, isNew = true) }).count { it != -1L }
+                val ids = dao.insertVideos(items.map { it.toEntity(s.id, now, isNew = true) })
+                newCount += ids.count { it != -1L }
+                items.zip(ids).filter { it.second == -1L }.forEach { (item, _) ->
+                    dao.updateVideoMeta(s.id, item.key, item.title, item.thumbnail)
+                }
                 dao.updateSource(s.copy(lastRefreshedAt = now, lastError = null))
             }.onFailure { e ->
                 failed += s.name

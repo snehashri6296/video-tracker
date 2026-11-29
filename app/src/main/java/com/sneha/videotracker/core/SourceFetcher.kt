@@ -15,17 +15,32 @@ class SourceFetcher(
     private data class Page(val url: String, val body: String, val contentType: String?)
 
     private fun get(url: String): Page {
-        val req = Request.Builder().url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Accept-Language", "en-US,en;q=0.9")
-            // Skip the EU cookie-consent interstitial on YouTube pages
-            .header("Cookie", "CONSENT=YES+1; SOCS=CAI")
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw SourceException("HTTP ${resp.code} from ${URI(url).host}")
-            val body = resp.body?.string() ?: throw SourceException("Empty response")
-            return Page(resp.request.url.toString(), body, resp.header("Content-Type"))
+        // Some sites (e.g. ones behind bot filters) answer 429 to a browser User-Agent sent from a
+        // non-browser client, while YouTube pages need a browser one. Try the likely one first, then the other.
+        val agents = if (YouTube.isYouTubeHost(url)) listOf(BROWSER_UA, APP_UA) else listOf(APP_UA, BROWSER_UA)
+        var lastCode = 0
+        for ((i, ua) in agents.withIndex()) {
+            if (i > 0) Thread.sleep(700)
+            val req = Request.Builder().url(url)
+                .header("User-Agent", ua)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/rss+xml,*/*;q=0.8")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                // Skip the EU cookie-consent interstitial on YouTube pages
+                .header("Cookie", "CONSENT=YES+1; SOCS=CAI")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val body = resp.body?.string() ?: throw SourceException("Empty response")
+                    return Page(resp.request.url.toString(), body, resp.header("Content-Type"))
+                }
+                lastCode = resp.code
+                if (resp.code !in RETRY_CODES) throw SourceException("HTTP ${resp.code} from ${hostOf(url)}")
+            }
         }
+        throw SourceException(
+            if (lastCode == 429) "${hostOf(url)} is rate-limiting or blocking the app (HTTP 429). Try again in a few minutes."
+            else "HTTP $lastCode from ${hostOf(url)}"
+        )
     }
 
     fun resolve(input: String): ResolvedSource {
@@ -74,8 +89,10 @@ class SourceFetcher(
     }
 
     companion object {
-        const val USER_AGENT =
+        const val BROWSER_UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+        const val APP_UA = "VideoTracker/1.0 (Android)"
+        private val RETRY_CODES = setOf(403, 429, 503)
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -88,6 +105,6 @@ class SourceFetcher(
             return if (t.startsWith("http://") || t.startsWith("https://")) t else "https://$t"
         }
 
-        private fun hostOf(url: String) = runCatching { URI(url).host?.removePrefix("www.") }.getOrNull() ?: url
+        internal fun hostOf(url: String) = runCatching { URI(url).host?.removePrefix("www.") }.getOrNull() ?: url
     }
 }

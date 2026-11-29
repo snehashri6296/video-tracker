@@ -15,6 +15,10 @@ object Dates {
         "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
         "yyyy-MM-dd'T'HH:mm:ss",
         "yyyy-MM-dd",
+        "MMM d, yyyy",
+        "MMMM d, yyyy",
+        "d MMM yyyy",
+        "MM/dd/yyyy",
     )
 
     /** Parses RSS (RFC 822) and Atom (ISO 8601) dates to epoch millis, or null. */

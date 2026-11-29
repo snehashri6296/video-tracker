@@ -22,5 +22,12 @@ class LiveFetchTest {
     @Test fun youtubeHandle() = check("https://www.youtube.com/@GoogleDevelopers")
     @Test fun youtubeChannelId() = check("youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw")
     @Test fun rssFeed() = check("https://feeds.bbci.co.uk/news/rss.xml")
+    /** -Durl=... checks any page, e.g. a gallery a user reported. */
+    @Test fun customUrl() {
+        val url = System.getProperty("url")
+        assumeTrue(!url.isNullOrBlank())
+        check(url!!)
+    }
+
     @Test fun websiteDiscovery() = check("https://www.theverge.com")
 }

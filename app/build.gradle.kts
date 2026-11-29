@@ -13,8 +13,8 @@ android {
         applicationId = "com.sneha.videotracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
     buildTypes {
         release { isMinifyEnabled = false }
@@ -33,6 +33,7 @@ ksp { arg("room.generateKotlin", "true") }
 tasks.withType<Test> {
     // Pass -Dlive=true to Gradle to run the network tests against real feeds.
     systemProperty("live", System.getProperty("live") ?: "false")
+    systemProperty("url", System.getProperty("url") ?: "")
     testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
 }
 

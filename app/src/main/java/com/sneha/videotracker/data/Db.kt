@@ -70,6 +70,10 @@ interface TrackerDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertVideos(v: List<VideoEntity>): List<Long>
 
+    /** Keeps titles and (often signed, expiring) thumbnail URLs current for videos we already have. */
+    @Query("UPDATE videos SET title = :title, thumbnail = COALESCE(:thumbnail, thumbnail) WHERE sourceId = :sourceId AND videoKey = :key")
+    suspend fun updateVideoMeta(sourceId: Long, key: String, title: String, thumbnail: String?)
+
     @Query("UPDATE videos SET isNew = 0 WHERE isNew = 1")
     suspend fun clearNew()
 }
