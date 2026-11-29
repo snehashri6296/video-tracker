@@ -1,0 +1,4 @@
+<resources>
+    <style name="Theme.VideoTracker" parent="android:Theme.Material.Light.NoActionBar" />
+    <color name="ic_bg">#E53935</color>
+</resources>

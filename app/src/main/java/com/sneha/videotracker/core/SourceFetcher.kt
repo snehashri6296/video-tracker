@@ -1,0 +1,93 @@
+package com.sneha.videotracker.core
+
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+import java.net.URI
+import java.util.concurrent.TimeUnit
+
+class SourceException(message: String) : Exception(message)
+
+/** All network work: turning a pasted URL into a source, and fetching its current videos. Pure JVM. */
+class SourceFetcher(
+    private val client: OkHttpClient = defaultClient(),
+) {
+    private data class Page(val url: String, val body: String, val contentType: String?)
+
+    private fun get(url: String): Page {
+        val req = Request.Builder().url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept-Language", "en-US,en;q=0.9")
+            // Skip the EU cookie-consent interstitial on YouTube pages
+            .header("Cookie", "CONSENT=YES+1; SOCS=CAI")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw SourceException("HTTP ${resp.code} from ${URI(url).host}")
+            val body = resp.body?.string() ?: throw SourceException("Empty response")
+            return Page(resp.request.url.toString(), body, resp.header("Content-Type"))
+        }
+    }
+
+    fun resolve(input: String): ResolvedSource {
+        val url = normalize(input)
+        try {
+            if (YouTube.isYouTubeHost(url)) return resolveYouTube(url)
+            val page = get(url)
+            if (FeedParser.looksLikeFeed(page.body, page.contentType)) {
+                val feed = FeedParser.parse(page.body, page.url)
+                return ResolvedSource(SourceType.FEED, page.url, feed.title ?: hostOf(page.url))
+            }
+            for (feedUrl in HtmlScanner.discoverFeeds(page.body, page.url)) {
+                val feed = runCatching { get(feedUrl) }.getOrNull() ?: continue
+                if (!FeedParser.looksLikeFeed(feed.body, feed.contentType)) continue
+                val parsed = runCatching { FeedParser.parse(feed.body, feed.url) }.getOrNull() ?: continue
+                return ResolvedSource(SourceType.FEED, feed.url, parsed.title ?: HtmlScanner.siteName(page.body, page.url))
+            }
+            val videos = HtmlScanner.scrapeVideos(page.body, page.url)
+            if (videos.isEmpty()) throw SourceException("No feed or videos found on that page")
+            return ResolvedSource(SourceType.SCRAPE, page.url, HtmlScanner.siteName(page.body, page.url))
+        } catch (e: IOException) {
+            throw SourceException("Couldn't reach ${hostOf(url)}: ${e.message}")
+        }
+    }
+
+    private fun resolveYouTube(url: String): ResolvedSource {
+        val feedUrl = YouTube.directFeedUrl(url) ?: run {
+            // /@handle, /c/name or a video URL: load the page and read the channel ID from it
+            val page = get(url)
+            val id = YouTube.channelIdFromHtml(page.body)
+                ?: throw SourceException("Couldn't find the YouTube channel ID on that page")
+            YouTube.channelFeed(id)
+        }
+        val feed = FeedParser.parse(get(feedUrl).body, feedUrl)
+        return ResolvedSource(SourceType.FEED, feedUrl, feed.title ?: "YouTube channel")
+    }
+
+    fun fetch(type: SourceType, fetchUrl: String): List<FeedItem> = try {
+        val page = get(fetchUrl)
+        when (type) {
+            SourceType.FEED -> FeedParser.parse(page.body, page.url).items
+            SourceType.SCRAPE -> HtmlScanner.scrapeVideos(page.body, page.url)
+        }
+    } catch (e: IOException) {
+        throw SourceException("Couldn't reach ${hostOf(fetchUrl)}: ${e.message}")
+    }
+
+    companion object {
+        const val USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+
+        fun normalize(input: String): String {
+            val t = input.trim().let { s -> Regex("""https?://\S+""").find(s)?.value ?: s }
+            return if (t.startsWith("http://") || t.startsWith("https://")) t else "https://$t"
+        }
+
+        private fun hostOf(url: String) = runCatching { URI(url).host?.removePrefix("www.") }.getOrNull() ?: url
+    }
+}

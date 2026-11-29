@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- rounded screen -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M34,38h40a6,6 0,0 1,6 6v22a6,6 0,0 1,-6 6h-40a6,6 0,0 1,-6 -6v-22a6,6 0,0 1,6 -6z" />
+    <!-- play triangle -->
+    <path android:fillColor="#E53935" android:pathData="M48,46 L64,55 L48,64 Z" />
+    <!-- refresh dot -->
+    <path android:fillColor="#FFFFFF" android:pathData="M74,30m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+</vector>
