@@ -16,7 +16,7 @@ android {
         versionCode = 11
         versionName = "3.2"
         // yt-dlp ships native Python/FFmpeg per ABI; phones only (keeps the APK about half the size)
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        ndk { abiFilters += ((project.findProperty("abi") as String?)?.split(",") ?: listOf("arm64-v8a", "armeabi-v7a")) }  // -Pabi=arm64-v8a for a 64-bit-only APK
     }
     buildTypes {
         release { isMinifyEnabled = false }
