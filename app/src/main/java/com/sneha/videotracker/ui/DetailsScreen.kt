@@ -60,6 +60,8 @@ import com.sneha.videotracker.data.WatchedMode
 @kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
+    SaveSheet(vm)
+    val downloadsOn by vm.downloadsEnabled.collectAsStateWithLifecycle()
     val video by vm.openVideo.collectAsStateWithLifecycle()
     val state by vm.details.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -197,8 +199,11 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (d?.youTubeId != null) Button(onClick = { openYouTube(context, d.youTubeId) }) { Text("Play in YouTube") }
                     if (player != null && !playing) Button(onClick = { playing = true }) { Text(if (d!!.streams.first().label.contains("Trailer", true)) "Play trailer" else "Play") }
-                    d?.downloadUrl?.let { url ->
+                    if (downloadsOn) d?.downloadUrl?.let { url ->
                         OutlinedButton(onClick = { vm.startDownload(url, d.title, v, d.thumbnail) }) { Text(if (d.streams.any { it.label.contains("Trailer", true) }) "Download trailer" else "Download") }
+                    }
+                    if (downloadsOn) (d?.pageUrl ?: v?.video?.link)?.let { page ->
+                        OutlinedButton(onClick = { vm.checkSave(page) }) { Text("Save video") }
                     }
                     OutlinedButton(onClick = { openBrowser(context, d?.pageUrl ?: v?.video?.link ?: return@OutlinedButton) }) { Text("Open page") }
                 }
@@ -329,4 +334,57 @@ private fun describePlaybackError(e: androidx.media3.common.PlaybackException, s
         cause = cause.cause
     }
     return listOfNotNull(http, e.errorCodeName, s?.label).joinToString(" · ")
+}
+
+
+/** yt-dlp "Save video" sheet: shows the licence / reason and, only when permitted, the permitted formats. */
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SaveSheet(vm: MainViewModel) {
+    val st by vm.saveSheet.collectAsStateWithLifecycle()
+    val s = st ?: return
+    val video by vm.openVideo.collectAsStateWithLifecycle()
+    val details by vm.details.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    ModalBottomSheet(onDismissRequest = { vm.dismissSave() }) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+            Text("Save video", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(12.dp))
+            when (s) {
+                is MainViewModel.SaveState.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp))
+                    Text("Checking whether this video may be downloaded…")
+                }
+                is MainViewModel.SaveState.Failed -> Text(s.message, color = MaterialTheme.colorScheme.error)
+                is MainViewModel.SaveState.Ready -> {
+                    val dec = s.probe.decision
+                    Text(s.probe.title, style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Licence: ${dec.licence ?: "not stated"}", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(8.dp))
+                    if (!dec.allowed) {
+                        Text(com.sneha.videotracker.core.ytdlp.DownloadPolicy.REFUSED, color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.titleSmall)
+                        Text(dec.reason, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(8.dp))
+                        Text("Videos can be saved only when they are Creative Commons or public domain, or the site itself offers the file for download.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text("Allowed: ${dec.reason}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.height(12.dp))
+                        Text("Choose quality", style = MaterialTheme.typography.labelLarge)
+                        dec.options.forEach { o ->
+                            ListItem(
+                                headlineContent = { Text(o.label) },
+                                supportingContent = o.sizeBytes?.let { b -> { Text(android.text.format.Formatter.formatShortFileSize(context, b)) } },
+                                modifier = Modifier.clickable {
+                                    vm.startSave(s.probe, o, video, details.details?.pageUrl ?: video?.video?.link ?: "")
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

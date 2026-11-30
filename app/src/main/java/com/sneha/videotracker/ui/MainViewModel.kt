@@ -1,5 +1,8 @@
 package com.sneha.videotracker.ui
 
+import com.sneha.videotracker.core.ytdlp.DownloadPolicy
+import com.sneha.videotracker.core.ytdlp.Ytdlp
+import com.sneha.videotracker.core.ytdlp.YtdlpJobs
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -76,6 +79,9 @@ data class DownloadInfo(
     val bytes: Long,
     val total: Long,
     val localUri: String?,
+    /** yt-dlp downloads report a percentage instead of bytes */
+    val percent: Float? = null,
+    val error: String? = null,
 ) {
     val done get() = status == android.app.DownloadManager.STATUS_SUCCESSFUL
     val failed get() = status == android.app.DownloadManager.STATUS_FAILED || status == -1
@@ -199,10 +205,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val dm get() = getApplication<Application>().getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
     private val ticker = flow { while (true) { emit(Unit); kotlinx.coroutines.delay(1000) } }
 
-    val downloads: StateFlow<List<DownloadInfo>> = combine(repo.downloads, ticker) { list, _ -> list }
+    val downloads: StateFlow<List<DownloadInfo>> = combine(repo.downloads, ticker, YtdlpJobs.jobs) { list, _, _ -> list }
         .map { list -> list.map { queryDownload(it) } }.flowOn(Dispatchers.IO).state(emptyList())
 
-    private fun queryDownload(d: DownloadEntity): DownloadInfo = runCatching {
+    private fun queryYtdlp(d: DownloadEntity): DownloadInfo {
+        val app = getApplication<Application>()
+        val job = YtdlpJobs.jobs.value[d.id]
+        if (job?.running == true) return DownloadInfo(d, android.app.DownloadManager.STATUS_RUNNING, 0, 0, null, job.percent)
+        val f = YtdlpJobs.fileFor(app, d.id)
+        return if (f != null && job?.error == null) DownloadInfo(d, android.app.DownloadManager.STATUS_SUCCESSFUL, f.length(), f.length(), Uri.fromFile(f).toString())
+        else DownloadInfo(d, android.app.DownloadManager.STATUS_FAILED, 0, 0, null, error = job?.error ?: "Interrupted (the app was closed)")
+    }
+
+    private fun queryDownload(d: DownloadEntity): DownloadInfo = if (d.id < 0) queryYtdlp(d) else runCatching {
         dm.query(android.app.DownloadManager.Query().setFilterById(d.id)).use { c ->
             if (!c.moveToFirst()) return@runCatching DownloadInfo(d, -1, 0, 0, null)
             fun long(col: String) = c.getLong(c.getColumnIndexOrThrow(col))
@@ -217,6 +232,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrElse { DownloadInfo(d, -1, 0, 0, null) }
 
     fun startDownload(url: String, title: String, video: VideoWithSource?, thumbnail: String?) {
+        if (!downloadsEnabled.value) { messages.tryEmit("Downloads are turned off in ⋮ > Downloads"); return }
         val app = getApplication<Application>()
         val safe = title.replace(Regex("""[^\w\- ]+"""), "").trim().take(80).ifBlank { "video" }
         val ext = Regex("""\.(mp4|m4v|webm|mov)(\?|$)""", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1) ?: "mp4"
@@ -244,11 +260,74 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Removes the download and its file. */
     fun deleteDownload(d: DownloadInfo) = viewModelScope.launch {
-        withContext(Dispatchers.IO) { runCatching { dm.remove(d.entity.id) } }
+        withContext(Dispatchers.IO) {
+            if (d.entity.id < 0) YtdlpJobs.cancelAndDelete(getApplication(), d.entity.id) else runCatching { dm.remove(d.entity.id) }
+        }
         repo.deleteDownload(d.entity.id)
     }
 
     val playingDownload = MutableStateFlow<DownloadInfo?>(null)
+
+    // ---- yt-dlp: save permitted videos (Creative Commons / public domain / offered by the site) ----
+    sealed interface SaveState {
+        data object Checking : SaveState
+        data class Ready(val probe: Ytdlp.Probe) : SaveState
+        data class Failed(val message: String) : SaveState
+    }
+    val saveSheet = MutableStateFlow<SaveState?>(null)
+    private var probeJob: kotlinx.coroutines.Job? = null
+
+    fun checkSave(pageUrl: String) {
+        saveSheet.value = SaveState.Checking
+        probeJob?.cancel()
+        probeJob = viewModelScope.launch {
+            saveSheet.value = try {
+                SaveState.Ready(withContext(Dispatchers.IO) { Ytdlp.probe(getApplication(), pageUrl) })
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
+                val msg = e.message?.lineSequence()?.lastOrNull { it.contains("ERROR") }?.substringAfter("ERROR:")?.trim() ?: e.message ?: e.javaClass.simpleName
+                SaveState.Failed("yt-dlp couldn't read this page: $msg")
+            }
+        }
+    }
+
+    fun dismissSave() { probeJob?.cancel(); (saveSheet.value as? SaveState.Ready)?.probe?.infoFile?.delete(); saveSheet.value = null }
+
+    fun startSave(probe: Ytdlp.Probe, option: DownloadPolicy.Option, video: VideoWithSource?, pageUrl: String) {
+        if (!downloadsEnabled.value) { messages.tryEmit("Downloads are turned off in ⋮ > Downloads"); return }
+        if (!probe.decision.allowed) { messages.tryEmit(DownloadPolicy.REFUSED); return }
+        saveSheet.value = null
+        val id = -System.currentTimeMillis()
+        viewModelScope.launch {
+            repo.addDownload(DownloadEntity(id, video?.video?.sourceId, video?.video?.videoKey, probe.title.ifBlank { video?.video?.title ?: "Video" },
+                probe.thumbnail ?: video?.video?.thumbnail, pageUrl, System.currentTimeMillis()))
+            YtdlpJobs.start(getApplication(), id, probe, option) { err ->
+                messages.tryEmit(if (err == null) "Saved: ${probe.title}" else "Download failed: $err")
+            }
+            messages.tryEmit("Downloading ${option.label} — see Downloads in the menu")
+        }
+    }
+
+    /** Downloads setting: licence-checked (default) or Off (hides every download button). There is deliberately
+     *  no mode that skips [DownloadPolicy]. */
+    val downloadsEnabled = MutableStateFlow(
+        (getApplication<Application>() as VideoTrackerApp).settings.getString(VideoTrackerApp.KEY_DOWNLOADS, "checked") != "off")
+    fun setDownloadsEnabled(on: Boolean) {
+        downloadsEnabled.value = on
+        (getApplication<Application>() as VideoTrackerApp).settings.edit().putString(VideoTrackerApp.KEY_DOWNLOADS, if (on) "checked" else "off").apply()
+        messages.tryEmit(if (on) "Downloads: only licence-checked downloads" else "Downloads: off")
+    }
+
+    val ytdlpBusy = MutableStateFlow(false)
+    fun updateYtdlp() {
+        if (ytdlpBusy.value) return
+        ytdlpBusy.value = true
+        messages.tryEmit("Updating yt-dlp…")
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) { runCatching { Ytdlp.update(getApplication()) }.getOrElse { "yt-dlp update failed: ${it.message}" } }
+            ytdlpBusy.value = false
+            messages.tryEmit(msg)
+        }
+    }
 
     val refreshing = MutableStateFlow(false)
     val adding = MutableStateFlow(false)

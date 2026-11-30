@@ -12,9 +12,22 @@ Video Tracker is an Android app that keeps track of new videos on the websites a
 - Search, filters and sorting; "Load older videos" pagination
 - Downloads screen with offline playback
 - Backup export / import as `.rse` files (merge or replace), including installed plugins
+- **Save video (v3.2):** a general yt-dlp downloader that saves a video only when it is Creative Commons or public domain, or the site itself offers the file (for example Internet Archive). Everything else stays play-only
+- **Secure DNS (v3.1):** DNS-over-HTTPS (Cloudflare or Google) for all app requests
 - **Site plugins (v3.0):** every site is supported through a downloadable `.rse-plugin` rules file; the app itself has no site-specific code
 
 Everything runs on the device. There is no server and no account. The app only uses content that sites serve publicly and does not bypass logins, paywalls or DRM.
+
+## Save video with yt-dlp (v3.2)
+
+**Save video** on a details screen runs [yt-dlp](https://github.com/yt-dlp/yt-dlp) on the phone (through [youtubedl-android](https://github.com/yausername/youtubedl-android), with Python, QuickJS and FFmpeg bundled) to read the page's metadata. The download rule lives in [`DownloadPolicy.kt`](app/src/main/java/com/sneha/videotracker/core/ytdlp/DownloadPolicy.kt). It takes only yt-dlp's metadata, so no setting or plugin can turn it off. A video can be saved when:
+
+1. its licence is Creative Commons or public domain (for example YouTube's "Creative Commons Attribution license (reuse allowed)", or CC/PD licences on Vimeo and the Internet Archive), or
+2. the site itself offers the file for download (Internet Archive items, or Vimeo's original file when the owner has turned downloads on).
+
+Files a plugin marks as openly offered, such as trailers, still use the normal **Download** button. Anything else shows *"Download not permitted. This video is stream-only."* DRM, login, subscriber-only, paid and live videos are always refused. Requests are anonymous: no cookies, no login and no config files. The sheet shows the licence or reason and the permitted qualities. Downloads show progress on the Downloads screen and are saved in the app's own Movies folder. To keep up with site changes, use **⋮ > Update yt-dlp**. **⋮ > Downloads** has two choices: *Only licence-checked downloads* (the default) or *Off*, which hides every download button. No setting skips the check.
+
+The APK includes native code for `arm64-v8a` and `armeabi-v7a` phones only.
 
 ## Plugins (v3.0)
 
@@ -46,7 +59,7 @@ cd video-tracker
 ./gradlew testDebugUnitTest -Dlive=true   # also run live network tests
 ```
 
-Stack: Kotlin, Jetpack Compose (Material 3), Room, DataStore, OkHttp, Jsoup, Media3. minSdk 26.
+Stack: Kotlin, Jetpack Compose (Material 3), Room, DataStore, OkHttp (+ DNS-over-HTTPS), Jsoup, Media3, youtubedl-android (yt-dlp, FFmpeg). minSdk 26.
 
 ## Contributing
 
@@ -61,4 +74,4 @@ Bug reports and feature ideas are welcome as GitHub issues. Please include the a
 
 ## License
 
-[MIT](LICENSE)
+Video Tracker is free software, licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only) from version 3.2. It includes youtubedl-android and yt-dlp; see their repositories for their licences. Versions up to 3.1 were released under the MIT licence.

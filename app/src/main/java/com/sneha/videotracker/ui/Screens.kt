@@ -359,6 +359,15 @@ private fun LayoutMenu(vm: MainViewModel) {
             DropdownMenuItem(text = { Text("Import backup") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) },
                 onClick = { open = false; importer.launch(arrayOf("*/*")) })
             HorizontalDivider()
+            val dlOn by vm.downloadsEnabled.collectAsStateWithLifecycle()
+            Text("Downloads", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            DropdownMenuItem(text = { Text("Only licence-checked downloads") }, leadingIcon = { RadioButton(selected = dlOn, onClick = null) },
+                onClick = { vm.setDownloadsEnabled(true) })
+            DropdownMenuItem(text = { Text("Off") }, leadingIcon = { RadioButton(selected = !dlOn, onClick = null) },
+                onClick = { vm.setDownloadsEnabled(false) })
+            DropdownMenuItem(text = { Text("Update yt-dlp") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) },
+                onClick = { open = false; vm.updateYtdlp() })
+            HorizontalDivider()
             val dns by vm.secureDns.collectAsStateWithLifecycle()
             Text("Secure DNS", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             com.sneha.videotracker.core.SecureDns.Provider.entries.forEach { p ->

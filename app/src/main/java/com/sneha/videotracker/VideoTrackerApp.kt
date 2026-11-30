@@ -19,7 +19,7 @@ class VideoTrackerApp : Application() {
     val prefs by lazy { Prefs(this) }
     val settings: android.content.SharedPreferences by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
 
-    companion object { const val KEY_DNS = "secure_dns" }
+    companion object { const val KEY_DNS = "secure_dns"; const val KEY_DOWNLOADS = "downloads_mode" }
 
     override fun onCreate() {
         super.onCreate()

@@ -48,7 +48,7 @@ fun DownloadsScreen(vm: MainViewModel, onMenu: () -> Unit) {
     ) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (downloads.isEmpty()) item {
-                Text("Nothing downloaded yet. Use Download on a video's details screen; files are saved to Movies/VideoTracker.",
+                Text("Nothing downloaded yet. Use Download or Save video on a video's details screen.",
                     Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(downloads, key = { it.entity.id }) { d ->
@@ -68,8 +68,13 @@ fun DownloadsScreen(vm: MainViewModel, onMenu: () -> Unit) {
                             when {
                                 d.done -> Text("Downloaded${size?.let { " · $it" } ?: ""} · tap to play", style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary)
-                                d.failed -> Text(if (d.status == -1) "File removed" else "Download failed", style = MaterialTheme.typography.bodySmall,
+                                d.failed -> Text(if (d.status == -1) "File removed" else "Download failed${d.error?.let { ": $it" } ?: ""}", maxLines = 3, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error)
+                                d.percent != null -> {
+                                    Text("${"%.0f".format(d.percent)}%", style = MaterialTheme.typography.bodySmall)
+                                    Spacer(Modifier.height(4.dp))
+                                    LinearProgressIndicator(progress = { d.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                                }
                                 else -> {
                                     Text("${Formatter.formatShortFileSize(context, d.bytes)}${size?.let { " of $it" } ?: ""}", style = MaterialTheme.typography.bodySmall)
                                     Spacer(Modifier.height(4.dp))
