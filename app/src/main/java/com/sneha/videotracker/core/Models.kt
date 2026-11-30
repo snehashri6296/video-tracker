@@ -14,7 +14,12 @@ data class FeedItem(
     val link: String,
     val thumbnail: String? = null,
     val publishedAt: Long? = null,
+    val performers: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
 )
+
+/** One page of a source. [next] is an opaque cursor for the following (older) page, or null when there is none. */
+data class FetchResult(val items: List<FeedItem>, val next: String?)
 
 data class ParsedFeed(val title: String?, val items: List<FeedItem>)
 

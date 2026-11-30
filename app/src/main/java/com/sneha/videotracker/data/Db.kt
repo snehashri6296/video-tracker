@@ -27,6 +27,20 @@ data class SourceEntity(
     val lastError: String? = null,
     /** Network this source is grouped into (cleared in code when the network is deleted). */
     val networkId: Long? = null,
+    /** Cursor for the next older page ("load more"); null = not known yet, "END" = no more pages. */
+    val nextCursor: String? = null,
+)
+
+@Entity(tableName = "downloads")
+data class DownloadEntity(
+    /** DownloadManager id */
+    @PrimaryKey val id: Long,
+    val sourceId: Long?,
+    val videoKey: String?,
+    val title: String,
+    val thumbnail: String?,
+    val url: String,
+    val createdAt: Long,
 )
 
 @Entity(
@@ -47,6 +61,11 @@ data class VideoEntity(
     val sortTime: Long,
     val isNew: Boolean,
     @ColumnInfo(defaultValue = "0") val isFavorite: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val isWatched: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val watchLater: Boolean = false,
+    /** Comma-separated, from the listing or the details page; used by search. */
+    val performers: String? = null,
+    val tags: String? = null,
 )
 
 data class VideoWithSource(
@@ -82,7 +101,7 @@ interface TrackerDao {
     @Query("DELETE FROM sources WHERE id = :id")
     suspend fun deleteSource(id: Long)
 
-    @Query("$VIDEO_SELECT ORDER BY v.sortTime DESC LIMIT 2000")
+    @Query("$VIDEO_SELECT ORDER BY v.sortTime DESC")
     fun observeVideos(): Flow<List<VideoWithSource>>
 
     @Query("$VIDEO_SELECT WHERE v.isFavorite = 1 ORDER BY v.sortTime DESC")
@@ -90,6 +109,34 @@ interface TrackerDao {
 
     @Query("$VIDEO_SELECT WHERE v.sourceId = :sourceId AND v.videoKey = :key")
     fun observeVideo(sourceId: Long, key: String): Flow<VideoWithSource?>
+
+    @Query("UPDATE videos SET isWatched = :watched WHERE sourceId = :sourceId AND videoKey = :key")
+    suspend fun setWatched(sourceId: Long, key: String, watched: Boolean)
+
+    @Query("UPDATE videos SET watchLater = NOT watchLater WHERE sourceId = :sourceId AND videoKey = :key")
+    suspend fun toggleWatchLater(sourceId: Long, key: String)
+
+    @Query("UPDATE videos SET performers = COALESCE(:performers, performers), tags = COALESCE(:tags, tags) WHERE sourceId = :sourceId AND videoKey = :key")
+    suspend fun setPeopleAndTags(sourceId: Long, key: String, performers: String?, tags: String?)
+
+    /** Fills in the real date from the details page for videos whose listing had none. */
+    @Query("UPDATE videos SET publishedAt = :t, sortTime = :t WHERE sourceId = :sourceId AND videoKey = :key AND publishedAt IS NULL")
+    suspend fun setPublishedIfMissing(sourceId: Long, key: String, t: Long)
+
+    @Query("SELECT MIN(sortTime) FROM videos WHERE sourceId = :sourceId")
+    suspend fun oldestSortTime(sourceId: Long): Long?
+
+    @Query("UPDATE sources SET nextCursor = :cursor WHERE id = :sourceId")
+    suspend fun setCursor(sourceId: Long, cursor: String?)
+
+    @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
+    fun observeDownloads(): Flow<List<DownloadEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDownload(d: DownloadEntity)
+
+    @Query("DELETE FROM downloads WHERE id = :id")
+    suspend fun deleteDownload(id: Long)
 
     @Query("UPDATE videos SET isFavorite = NOT isFavorite WHERE sourceId = :sourceId AND videoKey = :key")
     suspend fun toggleFavorite(sourceId: Long, key: String)
@@ -125,7 +172,7 @@ interface TrackerDao {
     suspend fun deleteNetworkRow(id: Long)
 }
 
-@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class], version = 2, exportSchema = false)
+@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class, DownloadEntity::class], version = 3, exportSchema = false)
 abstract class TrackerDb : RoomDatabase() {
     abstract fun dao(): TrackerDao
 
@@ -139,7 +186,19 @@ abstract class TrackerDb : RoomDatabase() {
             }
         }
 
+        /** v2 -> v3: watched / watch later, searchable people & tags, paging cursor, downloads. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `isWatched` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `watchLater` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `performers` TEXT")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `tags` TEXT")
+                db.execSQL("ALTER TABLE `sources` ADD COLUMN `nextCursor` TEXT")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `downloads` (`id` INTEGER NOT NULL, `sourceId` INTEGER, `videoKey` TEXT, `title` TEXT NOT NULL, `thumbnail` TEXT, `url` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+            }
+        }
+
         fun create(context: Context) =
-            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2).build()
+            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
     }
 }

@@ -26,7 +26,7 @@ class SourceFetcher(
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/rss+xml,*/*;q=0.8")
                 .header("Accept-Language", "en-US,en;q=0.9")
                 // Skip the EU cookie-consent interstitial on YouTube pages
-                .header("Cookie", "CONSENT=YES+1; SOCS=CAI")
+                .header("Cookie", "CONSENT=YES+1; SOCS=CAI" + (Sites.cookiesFor(url)?.let { "; $it" } ?: ""))
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
@@ -52,8 +52,12 @@ class SourceFetcher(
                 val feed = FeedParser.parse(page.body, page.url)
                 return ResolvedSource(SourceType.FEED, page.url, feed.title ?: hostOf(page.url))
             }
+            Sites.listing(page.body, page.url)?.takeIf { it.isNotEmpty() }?.let {
+                val t = Sites.sourceName(page.body, page.url) ?: org.jsoup.Jsoup.parse(page.body).title().split(" - ", " | ").first().trim()
+                return ResolvedSource(SourceType.SCRAPE, page.url, t.ifBlank { hostOf(page.url) })
+            }
             Gamma.config(page.body, page.url)?.let { cfg ->
-                val items = Gamma.latest(client, cfg, 5)
+                val items = Gamma.latest(client, cfg, 5).items
                 if (items.isNotEmpty()) return ResolvedSource(SourceType.GAMMA, page.url, HtmlScanner.siteName(page.body, page.url).let(::cleanSiteName))
             }
             for (feedUrl in HtmlScanner.discoverFeeds(page.body, page.url)) {
@@ -82,19 +86,34 @@ class SourceFetcher(
         return ResolvedSource(SourceType.FEED, feedUrl, feed.title ?: "YouTube channel")
     }
 
-    fun fetch(type: SourceType, fetchUrl: String): List<FeedItem> = try {
-        val page = get(fetchUrl)
+    fun fetch(type: SourceType, fetchUrl: String): List<FeedItem> = fetchPage(type, fetchUrl, null).items
+
+    /**
+     * Fetches one page. [cursor] null = the newest page; otherwise the value returned as [FetchResult.next]
+     * (a URL for scraped galleries, a page number for Gamma sites). Feeds (RSS, YouTube) have no paging.
+     */
+    fun fetchPage(type: SourceType, fetchUrl: String, cursor: String?): FetchResult = try {
         when (type) {
-            SourceType.FEED -> FeedParser.parse(page.body, page.url).items
-            SourceType.SCRAPE -> HtmlScanner.scrapeVideos(page.body, page.url)
+            SourceType.FEED -> {
+                val page = get(fetchUrl)
+                FetchResult(FeedParser.parse(page.body, page.url).items, null)
+            }
+            SourceType.SCRAPE -> {
+                val page = get(cursor ?: fetchUrl)
+                // Some galleries' "next" on the last page points back to the first page; treat that as the end
+                val next = HtmlScanner.nextPageUrl(page.body, page.url)
+                    ?.takeIf { n -> listOfNotNull(fetchUrl, cursor, page.url).none { samePage(it, n) } }
+                FetchResult(HtmlScanner.scrapeVideos(page.body, page.url), next)
+            }
             SourceType.GAMMA -> {
-                // The search key in the page expires, so read a fresh one on every refresh
+                val page = get(fetchUrl)
+                // The search key in the page expires, so read a fresh one every time
                 val cfg = Gamma.config(page.body, page.url) ?: throw SourceException("Site layout changed: video search not found")
-                Gamma.latest(client, cfg)
+                Gamma.latest(client, cfg, page = cursor?.toIntOrNull() ?: 0)
             }
         }
     } catch (e: IOException) {
-        throw SourceException("Couldn't reach ${hostOf(fetchUrl)}: ${e.message}")
+        throw SourceException("Couldn't reach ${hostOf(cursor?.takeIf { it.startsWith("http") } ?: fetchUrl)}: ${e.message}")
     }
 
     /** Loads the details (and any public playable streams) for one video page. */
@@ -109,7 +128,7 @@ class SourceFetcher(
                     Gamma.details(client, cfg, clip, link)?.let { return it }
                 }
             }
-            val d = DetailsExtractor.extract(page.body, page.url)
+            val d = Sites.enrich(DetailsExtractor.extract(page.body, page.url), page.body, page.url)
             return d.copy(pageUrl = link, title = d.title.ifBlank { fallbackTitle })
         } catch (e: IOException) {
             throw SourceException("Couldn't reach ${hostOf(link)}: ${e.message}")
@@ -130,6 +149,12 @@ class SourceFetcher(
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
+
+        /** Same page ignoring a trailing slash before the query, e.g. /gallery/?x vs /gallery?x. */
+        fun samePage(a: String, b: String): Boolean {
+            fun n(u: String) = runCatching { URI(u) }.getOrNull()?.let { "${it.host}${it.path.trimEnd('/')}?${it.query.orEmpty()}" } ?: u
+            return n(a) == n(b)
+        }
 
         fun normalize(input: String): String {
             val t = input.trim().let { s -> Regex("""https?://\S+""").find(s)?.value ?: s }

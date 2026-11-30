@@ -20,9 +20,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sneha.videotracker.data.CardSize
 import com.sneha.videotracker.data.LayoutMode
 import com.sneha.videotracker.data.NetworkEntity
+import com.sneha.videotracker.data.WatchedMode
+import androidx.compose.ui.focus.focusRequester
 import kotlinx.coroutines.launch
 
-private enum class Page { FEED, SOURCES, NETWORKS }
+private enum class Page { FEED, SOURCES, NETWORKS, DOWNLOADS }
 
 @Composable
 fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: () -> Unit) {
@@ -42,20 +44,24 @@ fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: 
         openKey != null -> DetailsScreen(vm, onBack = vm::closeVideo)
         page == Page.SOURCES -> { BackHandler { page = Page.FEED }; SourcesScreen(vm, onBack = { page = Page.FEED }, onAdd = openAdd, snackbar) }
         page == Page.NETWORKS -> { BackHandler { page = Page.FEED }; NetworksScreen(vm, onBack = { page = Page.FEED }) }
-        else -> MainShell(vm, snackbar, onAdd = openAdd, onSources = { page = Page.SOURCES }, onNetworks = { page = Page.NETWORKS })
+        page == Page.DOWNLOADS -> { BackHandler { page = Page.FEED }; DownloadsScreen(vm, onMenu = { page = Page.FEED }) }
+        else -> MainShell(vm, snackbar, onAdd = openAdd, onSources = { page = Page.SOURCES }, onNetworks = { page = Page.NETWORKS },
+            onDownloads = { page = Page.DOWNLOADS })
     }
     if (showAdd) AddSourceDialog(vm, addPrefill, onDismiss = { showAdd = false; vm.addError.value = null })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () -> Unit, onSources: () -> Unit, onNetworks: () -> Unit) {
+private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () -> Unit, onSources: () -> Unit, onNetworks: () -> Unit, onDownloads: () -> Unit) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val section by vm.section.collectAsStateWithLifecycle()
     val networks by vm.networks.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
+    val watchLaterCount by vm.watchLaterCount.collectAsStateWithLifecycle()
+    val downloads by vm.downloads.collectAsStateWithLifecycle()
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     BackHandler(enabled = !drawer.isOpen && section != Section.All) { vm.go(Section.All) }
 
@@ -71,6 +77,12 @@ private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () 
                     NavigationDrawerItem(icon = { Icon(Icons.Filled.Favorite, null) }, label = { Text("Favourites") },
                         badge = { if (favorites.isNotEmpty()) Text("${favorites.size}") },
                         selected = section == Section.Favorites, onClick = { pick(Section.Favorites) })
+                    NavigationDrawerItem(icon = { Icon(AppIcons.WatchLater, null) }, label = { Text("Watch later") },
+                        badge = { if (watchLaterCount > 0) Text("$watchLaterCount") },
+                        selected = section == Section.WatchLater, onClick = { pick(Section.WatchLater) })
+                    NavigationDrawerItem(icon = { Icon(AppIcons.Download, null) }, label = { Text("Downloads") },
+                        badge = { if (downloads.isNotEmpty()) Text("${downloads.size}") },
+                        selected = false, onClick = { scope.launch { drawer.close() }; onDownloads() })
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     Text("Networks", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -111,31 +123,53 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
     val section by vm.section.collectAsStateWithLifecycle()
     val tab by vm.networkTab.collectAsStateWithLifecycle()
     val selected by vm.selectedSource.collectAsStateWithLifecycle()
-    val newOnly by vm.newOnly.collectAsStateWithLifecycle()
+    val search by vm.search.collectAsStateWithLifecycle()
+    val canLoadMore by vm.canLoadMore.collectAsStateWithLifecycle()
+    val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(false) }
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val layout by vm.layout.collectAsStateWithLifecycle()
     val network = (section as? Section.Network)?.let { s -> networks.firstOrNull { it.id == s.id } }
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (searching) {
+                TopAppBar(
+                    navigationIcon = { IconButton(onClick = { searching = false; vm.search.value = search.copy(query = "") }) { Icon(Icons.Filled.ArrowBack, "Close search") } },
+                    title = {
+                        val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                        LaunchedEffect(Unit) { focus.requestFocus() }
+                        TextField(
+                            value = search.query, onValueChange = { vm.search.value = search.copy(query = it) },
+                            placeholder = { Text("Title, performer, tag, site…") }, singleLine = true,
+                            colors = TextFieldDefaults.colors(focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                        )
+                    },
+                    actions = { if (search.query.isNotEmpty()) IconButton(onClick = { vm.search.value = search.copy(query = "") }) { Icon(Icons.Filled.Clear, "Clear") } },
+                )
+            } else TopAppBar(
                 navigationIcon = { IconButton(onClick = onMenu) { Icon(Icons.Filled.Menu, "Menu") } },
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (network != null) { Logo(network.logoUrl, network.name, 30.dp); Spacer(Modifier.width(10.dp)) }
-                        Text(when (section) { Section.All -> "Video Tracker"; Section.Favorites -> "Favourites"; is Section.Network -> network?.name ?: "Network" },
+                        Text(when (section) { Section.All -> "Video Tracker"; Section.Favorites -> "Favourites"; Section.WatchLater -> "Watch later"; is Section.Network -> network?.name ?: "Network" },
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
                 actions = {
+                    IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search") }
                     IconButton(onClick = vm::refresh) { Icon(Icons.Filled.Refresh, "Refresh") }
                     LayoutMenu(vm)
                 },
             )
         },
-        floatingActionButton = { if (section != Section.Favorites) FloatingActionButton(onClick = onAdd) { Icon(Icons.Filled.Add, "Add source") } },
+        floatingActionButton = { if (section == Section.All || section is Section.Network) FloatingActionButton(onClick = onAdd) { Icon(Icons.Filled.Add, "Add source") } },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
+        if (showFilters) FilterSheet(vm, onDismiss = { showFilters = false })
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (section is Section.Network) {
                 TabRow(selectedTabIndex = tab) {
@@ -143,11 +177,17 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
                     Tab(selected = tab == 1, onClick = { vm.networkTab.value = 1 }, text = { Text("Favourites") })
                 }
             }
-            val showChips = section == Section.All || (section is Section.Network && tab == 0)
-            if (showChips && chipSources.isNotEmpty()) {
-                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { FilterChip(selected = newOnly, onClick = { vm.newOnly.value = !newOnly }, label = { Text("New only") }) }
-                    item { FilterChip(selected = selected == null, onClick = { vm.selectedSource.value = null }, label = { Text("All") }) }
+            val showSourceChips = section == Section.All || (section is Section.Network && tab == 0)
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(selected = search.count > 0 || search.sort != SortOrder.NEWEST, onClick = { showFilters = true },
+                        leadingIcon = { Icon(AppIcons.FilterList, null, Modifier.size(18.dp)) },
+                        label = { Text(if (search.count > 0) "Filters (${search.count})" else "Filters") })
+                }
+                item { FilterChip(selected = search.unwatchedOnly, onClick = { vm.search.value = search.copy(unwatchedOnly = !search.unwatchedOnly) }, label = { Text("Unwatched") }) }
+                item { FilterChip(selected = search.newOnly, onClick = { vm.search.value = search.copy(newOnly = !search.newOnly) }, label = { Text("New") }) }
+                if (showSourceChips && chipSources.size > 1) {
+                    item { FilterChip(selected = selected == null, onClick = { vm.selectedSource.value = null }, label = { Text("All sources") }) }
                     items(chipSources, key = { it.id }) { s ->
                         FilterChip(
                             selected = selected == s.id,
@@ -163,16 +203,95 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
                     layout = layout,
                     empty = when {
                         sources.isEmpty() -> "Tap + to add a YouTube channel, RSS feed or website. Then pull down to check for new videos."
-                        section == Section.Favorites || tab == 1 -> "No favourites yet. Tap the heart on a video to save it here."
+                        search.query.isNotBlank() || search.count > 0 -> "No videos match your search and filters."
+                        section == Section.WatchLater -> "Nothing in watch later. Tap the clock on a video to save it for later."
+                        section == Section.Favorites || (section is Section.Network && tab == 1) -> "No favourites yet. Tap the heart on a video to save it here."
                         section is Section.Network && chipSources.isEmpty() -> "This network has no sources yet. Add some under Manage networks."
-                        newOnly -> "No new videos since the last refresh."
                         else -> "No videos yet. Pull down to refresh."
                     },
                     onOpen = vm::open,
                     onFavorite = { vm.toggleFavorite(it.video) },
+                    onWatchLater = { vm.toggleWatchLater(it.video) },
+                    footer = if (!canLoadMore) null else ({
+                        Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                            if (loadingMore) CircularProgressIndicator()
+                            else OutlinedButton(onClick = vm::loadMore) { Text("Load older videos") }
+                        }
+                    }),
                 )
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun FilterSheet(vm: MainViewModel, onDismiss: () -> Unit) {
+    val f by vm.search.collectAsStateWithLifecycle()
+    val networks by vm.networks.collectAsStateWithLifecycle()
+    val sources by vm.sources.collectAsStateWithLifecycle()
+    var pickRange by remember { mutableStateOf(false) }
+    fun set(x: SearchFilters) { vm.search.value = x }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Filters", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                TextButton(onClick = { set(SearchFilters(query = f.query)) }) { Text("Reset") }
+            }
+            @Composable fun Label(t: String) = Text(t, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+            Label("Sort")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SortOrder.entries.forEach { o -> FilterChip(selected = f.sort == o, onClick = { set(f.copy(sort = o)) }, label = { Text(o.label) }) }
+            }
+            Label("Show only")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = f.favoritesOnly, onClick = { set(f.copy(favoritesOnly = !f.favoritesOnly)) }, label = { Text("Favourites") })
+                FilterChip(selected = f.unwatchedOnly, onClick = { set(f.copy(unwatchedOnly = !f.unwatchedOnly)) }, label = { Text("Unwatched") })
+                FilterChip(selected = f.newOnly, onClick = { set(f.copy(newOnly = !f.newOnly)) }, label = { Text("New") })
+            }
+            Label("Date")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DatePreset.entries.forEach { p ->
+                    FilterChip(selected = f.datePreset == p, onClick = { if (p == DatePreset.CUSTOM) pickRange = true else set(f.copy(datePreset = p, from = null, to = null)) },
+                        label = {
+                            val from = f.from
+                            val ctx = androidx.compose.ui.platform.LocalContext.current
+                            Text(if (p == DatePreset.CUSTOM && f.datePreset == p && from != null)
+                                android.text.format.DateUtils.formatDateRange(ctx, from, f.to ?: from, android.text.format.DateUtils.FORMAT_ABBREV_MONTH)
+                            else p.label)
+                        })
+                }
+            }
+            if (networks.isNotEmpty()) {
+                Label("Network")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = f.networkId == null, onClick = { set(f.copy(networkId = null)) }, label = { Text("Any") })
+                    networks.forEach { n -> FilterChip(selected = f.networkId == n.id, onClick = { set(f.copy(networkId = n.id, sourceId = null)) }, label = { Text(n.name) }) }
+                }
+            }
+            Label("Source")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = f.sourceId == null, onClick = { set(f.copy(sourceId = null)) }, label = { Text("Any") })
+                sources.filter { f.networkId == null || it.networkId == f.networkId }.forEach { s ->
+                    FilterChip(selected = f.sourceId == s.id, onClick = { set(f.copy(sourceId = s.id)) }, label = { Text(s.name, maxLines = 1) })
+                }
+            }
+        }
+    }
+    if (pickRange) {
+        val state = rememberDateRangePickerState(initialSelectedStartDateMillis = f.from, initialSelectedEndDateMillis = f.to)
+        DatePickerDialog(
+            onDismissRequest = { pickRange = false },
+            confirmButton = {
+                TextButton(enabled = state.selectedStartDateMillis != null, onClick = {
+                    // Picker gives UTC midnight; include the whole end day
+                    set(f.copy(datePreset = DatePreset.CUSTOM, from = state.selectedStartDateMillis,
+                        to = (state.selectedEndDateMillis ?: state.selectedStartDateMillis!!) + 86_399_999L))
+                    pickRange = false
+                }) { Text("Apply") }
+            },
+            dismissButton = { TextButton(onClick = { pickRange = false }) { Text("Cancel") } },
+        ) { DateRangePicker(state, modifier = Modifier.weight(1f)) }
     }
 }
 
@@ -199,6 +318,20 @@ private fun LayoutMenu(vm: MainViewModel) {
                     text = { Text(s.label) },
                     leadingIcon = { RadioButton(selected = layout.size == s, onClick = null) },
                     onClick = { vm.setLayout(layout.copy(size = s)) },
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Hide watched") },
+                leadingIcon = { Checkbox(checked = layout.hideWatched, onCheckedChange = null) },
+                onClick = { vm.setLayout(layout.copy(hideWatched = !layout.hideWatched)) },
+            )
+            Text("Mark as watched", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            WatchedMode.entries.forEach { m ->
+                DropdownMenuItem(
+                    text = { Text(m.label) },
+                    leadingIcon = { RadioButton(selected = layout.watchedMode == m, onClick = null) },
+                    onClick = { vm.setLayout(layout.copy(watchedMode = m)) },
                 )
             }
         }

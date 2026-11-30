@@ -34,6 +34,14 @@ object DetailsExtractor {
                 addStream(s.attr("src"), label)
             }
         }
+        // <noscript> fallback players (Jsoup keeps noscript content as text) and preloaded HLS playlists
+        doc.select("noscript").forEach { ns ->
+            Jsoup.parse(ns.html().replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\""), pageUrl).select("video[src], video source[src]").forEach { v ->
+                val src = v.attr("src")
+                addStream(src, Regex("""(\d{3,4})p""").find(src)?.let { "${it.groupValues[1]}p" } ?: "Video")
+            }
+        }
+        doc.select("link[rel=preload][href*=.m3u8]").forEach { addStream(it.attr("href"), "HLS (auto)") }
         // 2. Structured data
         addStream(ld?.optString("contentUrl")?.ifBlank { null }, "Video")
         addStream(meta("og:video:secure_url", "og:video:url", "og:video"), "og:video")

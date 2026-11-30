@@ -11,7 +11,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** A v1.x database (sources + videos) must open in v2 with everything kept. */
+/** A v1.x database (sources + videos) must open in the current version (1→2→3) with everything kept. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MigrationTest {
@@ -41,5 +41,10 @@ class MigrationTest {
         val nid = dao.insertNetwork(NetworkEntity(name = "Net"))
         dao.setSourceNetwork(1, nid)
         assertEquals("Net", dao.observeVideos().first().single().networkName)
+        // v3 columns
+        dao.toggleWatchLater(1, "k1"); dao.setWatched(1, "k1", true); dao.setCursor(1, "https://site.test/page/2")
+        val v3 = dao.observeVideos().first().single().video
+        assertTrue(v3.watchLater && v3.isWatched && v3.isFavorite)
+        assertEquals("https://site.test/page/2", dao.allSources().single().nextCursor)
     }
 }

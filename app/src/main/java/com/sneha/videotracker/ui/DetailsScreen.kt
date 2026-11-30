@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
@@ -44,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -52,6 +54,7 @@ import coil.compose.AsyncImage
 import com.sneha.videotracker.core.SourceFetcher
 import com.sneha.videotracker.core.Stream
 import com.sneha.videotracker.core.VideoDetails
+import com.sneha.videotracker.data.WatchedMode
 
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -66,13 +69,19 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     var streamIndex by remember(d) { mutableIntStateOf(0) }
     var playing by remember(d) { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
-    val player = remember(d) {
-        if (d == null || d.streams.isEmpty()) null else ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(
-                DefaultHttpDataSource.Factory().setUserAgent(SourceFetcher.APP_UA).setAllowCrossProtocolRedirects(true)))
-            .build()
-    }
+    val layout by vm.layout.collectAsStateWithLifecycle()
+    val player = remember(d) { if (d == null || d.streams.isEmpty()) null else buildPlayer(context) }
     DisposableEffect(player) { onDispose { player?.release() } }
+    // "After playing 80%": check progress while the player is active
+    LaunchedEffect(player, playing, layout.watchedMode) {
+        val p = player ?: return@LaunchedEffect
+        if (!playing || layout.watchedMode != WatchedMode.AFTER_80) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(2000)
+            val dur = p.duration
+            if (dur > 0 && p.currentPosition >= dur * 0.8) { vm.markOpenWatched(); break }
+        }
+    }
     LaunchedEffect(player, streamIndex, playing) {
         val p = player ?: return@LaunchedEffect
         val s = d?.streams?.getOrNull(streamIndex) ?: return@LaunchedEffect
@@ -144,11 +153,20 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 }
 
                 Spacer(Modifier.height(12.dp))
+                if (v != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = v.video.watchLater, onClick = { vm.toggleWatchLater(v.video) },
+                            leadingIcon = { Icon(AppIcons.WatchLater, null, Modifier.size(18.dp)) }, label = { Text(if (v.video.watchLater) "In watch later" else "Watch later") })
+                        FilterChip(selected = v.video.isWatched, onClick = { vm.setWatched(v.video, !v.video.isWatched) },
+                            leadingIcon = { Icon(Icons.Filled.CheckCircle, null, Modifier.size(18.dp)) }, label = { Text(if (v.video.isWatched) "Watched" else "Mark watched") })
+                    }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (d?.youTubeId != null) Button(onClick = { openYouTube(context, d.youTubeId) }) { Text("Play in YouTube") }
                     if (player != null && !playing) Button(onClick = { playing = true }) { Text(if (d!!.streams.first().label.contains("Trailer", true)) "Play trailer" else "Play") }
                     d?.downloadUrl?.let { url ->
-                        OutlinedButton(onClick = { download(context, url, d.title) }) { Text(if (d.streams.any { it.label.contains("Trailer", true) }) "Download trailer" else "Download") }
+                        OutlinedButton(onClick = { vm.startDownload(url, d.title, v, d.thumbnail) }) { Text(if (d.streams.any { it.label.contains("Trailer", true) }) "Download trailer" else "Download") }
                     }
                     OutlinedButton(onClick = { openBrowser(context, d?.pageUrl ?: v?.video?.link ?: return@OutlinedButton) }) { Text("Open page") }
                 }
@@ -192,7 +210,7 @@ private fun QualityPicker(streams: List<Stream>, selected: Int, onSelect: (Int) 
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun PlayerSurface(player: ExoPlayer, isFullscreen: Boolean, onToggleFullscreen: () -> Unit) {
+fun PlayerSurface(player: ExoPlayer, isFullscreen: Boolean, onToggleFullscreen: () -> Unit) {
     AndroidView(
         factory = { ctx ->
             PlayerView(ctx).apply {
@@ -207,7 +225,7 @@ private fun PlayerSurface(player: ExoPlayer, isFullscreen: Boolean, onToggleFull
 }
 
 @Composable
-private fun FullscreenEffect(fullscreen: Boolean) {
+fun FullscreenEffect(fullscreen: Boolean) {
     val activity = LocalContext.current.findActivity() ?: return
     DisposableEffect(fullscreen) {
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -245,22 +263,11 @@ private fun openYouTube(context: Context, id: String) {
     }
 }
 
-private fun download(context: Context, url: String, title: String) {
-    val safe = title.replace(Regex("""[^\w\- ]+"""), "").trim().take(80).ifBlank { "video" }
-    val ext = Regex("""\.(mp4|m4v|webm|mov)(\?|$)""", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1) ?: "mp4"
-    val req = DownloadManager.Request(Uri.parse(url))
-        .setTitle(title)
-        .setDescription("Video Tracker download")
-        .addRequestHeader("User-Agent", SourceFetcher.APP_UA)
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        req.setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, "VideoTracker/$safe.$ext")
-    } else {
-        // Android 8-9: app's own Movies folder (no storage permission needed)
-        req.setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, "$safe.$ext")
-    }
-    runCatching {
-        (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
-        Toast.makeText(context, "Downloading to Movies/VideoTracker", Toast.LENGTH_SHORT).show()
-    }.onFailure { Toast.makeText(context, "Download failed: ${it.message}", Toast.LENGTH_LONG).show() }
+/** ExoPlayer that can play http(s) (with our User-Agent), HLS, file:// and content:// (downloads). */
+@OptIn(UnstableApi::class)
+fun buildPlayer(context: Context): ExoPlayer {
+    val http = DefaultHttpDataSource.Factory().setUserAgent(SourceFetcher.APP_UA).setAllowCrossProtocolRedirects(true)
+    return ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
+        .build()
 }

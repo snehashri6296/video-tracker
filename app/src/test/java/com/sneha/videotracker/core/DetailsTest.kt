@@ -52,4 +52,25 @@ class DetailsTest {
         assertEquals("https://www.puretaboo.com", c.origin)
         assertEquals("291650", Gamma.clipIdFromUrl("https://www.puretaboo.com/en/video/puretaboo/The-Replacement/291650"))
     }
+
+    @Test fun xhamsterInitialsListingAndPaging() {
+        val html = """<html><body><script>window.initials = {"layoutPage":{"videoListProps":{"videoThumbProps":[
+            {"id":"1","created":"1795918854","title":"Clip A","pageURL":"https://xhamster46.desi/videos/clip-a-xh1","imageURL":"https://img/a.jpg"}]}},
+            "layout":{"layoutBottomMobileProps":{"paginationProps":{"currentPageNumber":1,"lastPageNumber":3,
+            "pageLinkTemplate":"https:\/\/xhamster46.desi\/channels\/brazzers\/newest\/{#}"}}}};</script></body></html>"""
+        val items = HtmlScanner.scrapeVideos(html, "https://xhamster46.desi/channels/brazzers/newest")
+        assertEquals("xh:1", items.single().key)
+        assertEquals(1795918854000L, items.single().publishedAt)
+        assertEquals("https://xhamster46.desi/channels/brazzers/newest/2", HtmlScanner.nextPageUrl(html, "https://xhamster46.desi/channels/brazzers/newest"))
+    }
+
+    @Test fun pornhubListingSkipsRecommended() {
+        val html = """<html><body><ul id="recommMenuSection"><li class="pcVideoListItem" data-video-vkey="rec1"><a href="/view_video.php?viewkey=rec1" title="Rec"></a></li></ul>
+            <ul id="moreData"><li class="pcVideoListItem" data-video-vkey="abc"><a href="/view_video.php?viewkey=abc" title="Own video"><img src="https://pix/t.jpg" alt="Own video"></a></li></ul>
+            <li class="page_next"><a href="/channels/brazzers/videos?page=2">Next</a></li></body></html>"""
+        val items = HtmlScanner.scrapeVideos(html, "https://www.pornhub.org/channels/brazzers")
+        assertEquals(listOf("ph:abc"), items.map { it.key })
+        assertEquals("https://www.pornhub.org/view_video.php?viewkey=abc", items[0].link)
+        assertEquals("https://www.pornhub.org/channels/brazzers/videos?page=2", HtmlScanner.nextPageUrl(html, "https://www.pornhub.org/channels/brazzers"))
+    }
 }

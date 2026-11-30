@@ -24,6 +24,7 @@ object HtmlScanner {
     }
 
     fun scrapeVideos(html: String, baseUrl: String): List<FeedItem> {
+        Sites.listing(html, baseUrl)?.let { return it }
         val doc: Document = Jsoup.parse(html, baseUrl)
         val pageTitle = doc.title().ifBlank { baseUrl }
         val out = LinkedHashMap<String, FeedItem>()
@@ -92,12 +93,14 @@ object HtmlScanner {
                 ?.takeIf { it.length >= 3 }
                 ?: anchors.firstNotNullOfOrNull { it.selectFirst("img[alt]")?.attr("alt")?.ifBlank { null } }
                 ?: path.substringAfterLast('/').replace('-', ' ')
+            val card = anchors.firstNotNullOfOrNull { cardContainer(it, path) }
             FeedItem(
                 key = baseHost + path,
                 title = title,
                 link = anchors.first().absUrl("href"),
                 thumbnail = thumb,
-                publishedAt = cardDate(anchors.first(), path),
+                publishedAt = card?.let { cardDate(it) },
+                performers = cardPeople(card),
             )
         }
     }
@@ -125,22 +128,45 @@ object HtmlScanner {
     private fun resolve(el: Element, url: String) =
         runCatching { URI(el.baseUri()).resolve(url.replace(" ", "%20")).toString() }.getOrDefault(url)
 
-    /** Looks for a date in the smallest enclosing element that still belongs to only this video. */
-    private fun cardDate(anchor: Element, path: String): Long? {
+    /** The largest ancestor (up to 8 levels) that still belongs to only this video, e.g. the card's <figure>. */
+    private fun cardContainer(anchor: Element, path: String): Element? {
         var el: Element? = anchor.parent()
+        var best: Element? = null
         repeat(8) {
-            val e = el ?: return null
+            val e = el ?: return best
             val otherVideo = e.select("a[href]").any { a ->
                 val p = runCatching { URI(a.absUrl("href")).path }.getOrNull()
                 p != null && p != path && videoPath.containsMatchIn(p) && !galleryWords.containsMatchIn(p)
             }
-            if (otherVideo) return null
-            e.selectFirst("time[datetime]")?.attr("datetime")?.let { Dates.parse(it) }?.let { return it }
-            (e.selectFirst(".date, [class*=date], time")?.text() ?: dateText.find(e.text())?.value)
-                ?.let { Dates.parse(dateText.find(it)?.value ?: it) }?.let { return it }
+            if (otherVideo) return best
+            best = e
             el = e.parent()
         }
-        return null
+        return best
+    }
+
+    private fun cardDate(card: Element?): Long? {
+        val e = card ?: return null
+        e.selectFirst("time[datetime]")?.attr("datetime")?.let { Dates.parse(it) }?.let { return it }
+        return (e.selectFirst(".date, [class*=date], time")?.text() ?: dateText.find(e.text())?.value)
+            ?.let { Dates.parse(dateText.find(it)?.value ?: it) }
+    }
+
+    private fun cardPeople(card: Element?): List<String> =
+        card?.select("a.model, .models a, [class*=performer] a, [class*=actor] a, a[href*=/model/], a[href*=/pornstar/]")
+            ?.map { it.text().trim() }?.filter { it.length in 2..40 }?.distinct().orEmpty()
+
+    /** Link to the next (older) page of a paginated listing, if the page has one. */
+    fun nextPageUrl(html: String, baseUrl: String): String? {
+        Sites.nextPage(html, baseUrl)?.let { return it }
+        val doc = Jsoup.parse(html, baseUrl)
+        val candidates = doc.select("link[rel=next], a[rel=next], a.next, a.page-link.next, li.page_next a, a[class*=next], a[aria-label~=(?i)next]") +
+            doc.select(".pagination a, nav a, [class*=pager] a").filter { a ->
+                a.text().trim().lowercase() in setOf("next", "next page", "›", "»", ">", "older", "load more")
+            }
+        val baseHost = hostOf(baseUrl)
+        return candidates.asSequence().map { it.absUrl("href") }
+            .firstOrNull { it.isNotBlank() && it != baseUrl && hostOf(it) == baseHost }
     }
 
     private fun hostOf(url: String) = runCatching { URI(url).host?.lowercase()?.removePrefix("www.") }.getOrNull()

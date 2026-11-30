@@ -33,8 +33,8 @@ object Gamma {
 
     fun clipIdFromUrl(url: String): String? = Regex("""/video/[^?#]*/(\d+)(?:[/?#]|$)""").find(url)?.groupValues?.get(1)
 
-    private fun query(client: OkHttpClient, c: Config, index: String, filters: String, hits: Int): JSONArray {
-        val params = "filters=" + URLEncoder.encode(filters, "UTF-8") + "&hitsPerPage=$hits"
+    private fun query(client: OkHttpClient, c: Config, index: String, filters: String, hits: Int, page: Int = 0): JSONObject {
+        val params = "filters=" + URLEncoder.encode(filters, "UTF-8") + "&hitsPerPage=$hits&page=$page"
         val req = Request.Builder()
             .url("https://${c.appId.lowercase()}-dsn.algolia.net/1/indexes/$index/query")
             .header("X-Algolia-Application-Id", c.appId)
@@ -46,17 +46,20 @@ object Gamma {
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw SourceException("Video search failed (HTTP ${resp.code})")
-            return JSONObject(body).optJSONArray("hits") ?: JSONArray()
+            return JSONObject(body)
         }
     }
 
-    fun latest(client: OkHttpClient, c: Config, count: Int = 30): List<FeedItem> {
-        val hits = query(client, c, "all_scenes_latest_desc", c.filter, count)
-        return (0 until hits.length()).map { toItem(c, hits.getJSONObject(it)) }
+    fun latest(client: OkHttpClient, c: Config, count: Int = 30, page: Int = 0): FetchResult {
+        val res = query(client, c, "all_scenes_latest_desc", c.filter, count, page)
+        val hits = res.optJSONArray("hits") ?: JSONArray()
+        val items = (0 until hits.length()).map { toItem(c, hits.getJSONObject(it)) }
+        val more = page + 1 < res.optInt("nbPages", 0) && items.isNotEmpty()
+        return FetchResult(items, if (more) (page + 1).toString() else null)
     }
 
     fun details(client: OkHttpClient, c: Config, clipId: String, pageUrl: String): VideoDetails? {
-        val hits = query(client, c, "all_scenes", "clip_id=$clipId", 1)
+        val hits = query(client, c, "all_scenes", "clip_id=$clipId", 1).optJSONArray("hits") ?: JSONArray()
         if (hits.length() == 0) return null
         val h = hits.getJSONObject(0)
         val item = toItem(c, h)
@@ -106,6 +109,8 @@ object Gamma {
             link = link,
             thumbnail = pic?.let { "https://images-fame.gammacdn.com/movies$it" },
             publishedAt = Dates.parse(h.optString("release_date")),
+            performers = names(h.optJSONArray("actors")),
+            tags = names(h.optJSONArray("categories")),
         )
     }
 }

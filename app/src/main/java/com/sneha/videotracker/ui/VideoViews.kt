@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
@@ -18,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -39,6 +41,8 @@ fun VideoCollection(
     empty: String,
     onOpen: (VideoWithSource) -> Unit,
     onFavorite: (VideoWithSource) -> Unit,
+    onWatchLater: (VideoWithSource) -> Unit = {},
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val columns = when (layout.mode) {
         LayoutMode.GRID -> GridCells.Adaptive(when (layout.size) { CardSize.SMALL -> 120.dp; CardSize.MEDIUM -> 170.dp; CardSize.LARGE -> 260.dp })
@@ -68,13 +72,16 @@ fun VideoCollection(
                 }
             }
             items(g.videos, key = { "${g.title}|${it.video.sourceId}|${it.video.videoKey}" }) { v ->
-                when (layout.mode) {
-                    LayoutMode.GRID -> GridCard(v, layout.size, { onOpen(v) }, { onFavorite(v) })
-                    LayoutMode.LIST -> RowCard(v, compact = false, layout.size, { onOpen(v) }, { onFavorite(v) })
-                    LayoutMode.COMPACT -> RowCard(v, compact = true, layout.size, { onOpen(v) }, { onFavorite(v) })
+                Box(Modifier.alpha(if (v.video.isWatched) 0.55f else 1f)) {
+                    when (layout.mode) {
+                        LayoutMode.GRID -> GridCard(v, layout.size, { onOpen(v) }, { onFavorite(v) }, { onWatchLater(v) })
+                        LayoutMode.LIST -> RowCard(v, compact = false, layout.size, { onOpen(v) }, { onFavorite(v) }, { onWatchLater(v) })
+                        LayoutMode.COMPACT -> RowCard(v, compact = true, layout.size, { onOpen(v) }, { onFavorite(v) }, { onWatchLater(v) })
+                    }
                 }
             }
         }
+        if (footer != null) item(span = { GridItemSpan(maxLineSpan) }, key = "footer") { footer() }
     }
 }
 
@@ -90,7 +97,7 @@ fun Logo(url: String?, name: String, size: Dp) {
 }
 
 @Composable
-private fun Thumb(v: VideoWithSource, modifier: Modifier, onFavorite: () -> Unit, showHeart: Boolean = true) {
+private fun Thumb(v: VideoWithSource, modifier: Modifier, onFavorite: () -> Unit, onWatchLater: () -> Unit, showButtons: Boolean = true) {
     Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
         val t = v.video.thumbnail
         if (t != null) AsyncImage(t, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -102,20 +109,39 @@ private fun Thumb(v: VideoWithSource, modifier: Modifier, onFavorite: () -> Unit
                     .background(MaterialTheme.colorScheme.error, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
-        if (showHeart) {
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(4.dp).size(30.dp).clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f)).clickable(onClick = onFavorite),
-                contentAlignment = Alignment.Center,
+        if (v.video.isWatched) {
+            Row(
+                Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
+                Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF69F0AE), modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("Watched", color = Color.White, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        if (showButtons) {
+            Column(Modifier.align(Alignment.TopEnd).padding(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OverlayButton(
                     if (v.video.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = if (v.video.isFavorite) "Remove from favourites" else "Add to favourites",
-                    tint = if (v.video.isFavorite) Color(0xFFFF5252) else Color.White, modifier = Modifier.size(18.dp),
+                    if (v.video.isFavorite) "Remove from favourites" else "Add to favourites",
+                    if (v.video.isFavorite) Color(0xFFFF5252) else Color.White, onFavorite,
+                )
+                OverlayButton(
+                    AppIcons.WatchLater, if (v.video.watchLater) "Remove from watch later" else "Watch later",
+                    if (v.video.watchLater) Color(0xFF40C4FF) else Color.White, onWatchLater,
                 )
             }
         }
     }
+}
+
+@Composable
+private fun OverlayButton(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, tint: Color, onClick: () -> Unit) {
+    Box(
+        Modifier.size(30.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(18.dp)) }
 }
 
 private fun whenText(v: VideoWithSource): String {
@@ -125,12 +151,12 @@ private fun whenText(v: VideoWithSource): String {
 }
 
 @Composable
-private fun RowCard(v: VideoWithSource, compact: Boolean, size: CardSize, onClick: () -> Unit, onFavorite: () -> Unit) {
+private fun RowCard(v: VideoWithSource, compact: Boolean, size: CardSize, onClick: () -> Unit, onFavorite: () -> Unit, onWatchLater: () -> Unit) {
     val thumbW = if (compact) when (size) { CardSize.SMALL -> 72.dp; CardSize.MEDIUM -> 96.dp; CardSize.LARGE -> 128.dp }
     else when (size) { CardSize.SMALL -> 110.dp; CardSize.MEDIUM -> 140.dp; CardSize.LARGE -> 190.dp }
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(if (compact) 6.dp else 8.dp), verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Top) {
-            Thumb(v, Modifier.width(thumbW), onFavorite, showHeart = !compact)
+            Thumb(v, Modifier.width(thumbW), onFavorite, onWatchLater, showButtons = !compact)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(v.video.title, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
@@ -143,6 +169,9 @@ private fun RowCard(v: VideoWithSource, compact: Boolean, size: CardSize, onClic
                 if (!compact) Text(whenText(v), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (compact) {
+                IconButton(onClick = onWatchLater) {
+                    Icon(AppIcons.WatchLater, "Watch later", tint = if (v.video.watchLater) Color(0xFF0288D1) else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 IconButton(onClick = onFavorite) {
                     Icon(if (v.video.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "Favourite",
                         tint = if (v.video.isFavorite) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -153,10 +182,10 @@ private fun RowCard(v: VideoWithSource, compact: Boolean, size: CardSize, onClic
 }
 
 @Composable
-private fun GridCard(v: VideoWithSource, size: CardSize, onClick: () -> Unit, onFavorite: () -> Unit) {
+private fun GridCard(v: VideoWithSource, size: CardSize, onClick: () -> Unit, onFavorite: () -> Unit, onWatchLater: () -> Unit) {
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column {
-            Thumb(v, Modifier.fillMaxWidth(), onFavorite)
+            Thumb(v, Modifier.fillMaxWidth(), onFavorite, onWatchLater)
             Column(Modifier.padding(8.dp)) {
                 Text(v.video.title, style = if (size == CardSize.SMALL) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
