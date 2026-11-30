@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "doublepies",
+  "name": "Double Pies",
+  "version": "1.0.0",
+  "author": "snehashri6296",
+  "description": "Double Pies gallery (Nubiles-style cards with a sub-site label). Trailers play and download.",
+  "hosts": [
+    "(^|\\.)doublepies\\.com$"
+  ],
+  "baseUrl": "https://doublepies.com",
+  "engine": "htmlScanner",
+  "urls": {
+    "list": "https://doublepies.com/video/gallery",
+    "next": "https://doublepies.com/video/gallery/{offset}",
+    "details": "https://doublepies.com/video/watch/{id}/{slug}"
+  },
+  "request": {
+    "userAgent": "app",
+    "player": {
+      "referer": true,
+      "origin": true
+    }
+  },
+  "list": {
+    "cardStudio": {
+      "sel": "a.site-link, .site-link, .site-name, .sitename, [class*=site-name] a, [class*=sitename] a",
+      "minLen": 2,
+      "maxLen": 60
+    },
+    "next": "generic"
+  },
+  "details": {
+    "fields": {
+      "studio": {
+        "sel": "a.site-link, .content-pane-title a.site-link, .site-name a, .sitename a",
+        "removeSuffix": [
+          ".com",
+          ".net"
+        ],
+        "minLen": 2,
+        "maxLen": 60
+      }
+    }
+  }
+}

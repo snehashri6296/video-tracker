@@ -109,3 +109,47 @@ class BackupTest {
         assertTrue(Backup.fileName(0).matches(Regex("""VideoTracker-backup-\d{8}-\d{4}\.rse""")))
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class PluginBackupTest {
+    private val ctx = ApplicationProvider.getApplicationContext<Context>()
+    private fun db() = Room.inMemoryDatabaseBuilder(ctx, TrackerDb::class.java).allowMainThreadQueries().build().dao()
+    private fun pm(name: String) = java.io.File(ctx.cacheDir, name).let { d ->
+        d.deleteRecursively(); com.sneha.videotracker.core.plugin.PluginManager(java.io.File(d, "plugins"), java.io.File(d, "state.json"))
+    }
+    private class NoLogos : LogoStore { override fun read(url: String) = null; override fun write(bytes: ByteArray, ext: String) = null }
+
+    @Test fun backupRoundTripIncludesPlugins() = runBlocking {
+        val a = pm("a")
+        com.sneha.videotracker.core.TestPlugins.dir.listFiles { f -> f.name.endsWith(".rse-plugin") }!!.forEach { a.installText(it.readText(), "https://example.test/${it.name}") }
+        a.setEnabled("pornhub", false)
+        a.indexUrls = a.indexUrls + "https://example.test/index.json"
+        val dao = db()
+        dao.insertSource(SourceEntity(inputUrl = "https://a.test", fetchUrl = "https://a.test", type = "SCRAPE", name = "A", addedAt = 1))
+        val bytes = Backup(dao, NoLogos(), a).export(LayoutPrefs(), "3.0")
+
+        val b = pm("b")
+        val bk = Backup(db(), NoLogos(), b)
+        val sum = bk.import(bk.parse(bytes), ImportMode.REPLACE)
+        assertEquals(7, sum.pluginsRestored)
+        assertEquals(7, b.installed.size)
+        assertFalse(b.installed("pornhub")!!.enabled)
+        assertTrue(b.installed("xhamster")!!.enabled)
+        assertEquals("https://example.test/xhamster.rse-plugin", b.installed("xhamster")!!.sourceUrl)
+        assertTrue("https://example.test/index.json" in b.indexUrls)
+        assertTrue(sum.text().contains("Plugins: 7 restored"))
+    }
+
+    @Test fun v25BackupStillImports() = runBlocking {
+        val v1 = """{"format":"videotracker-backup","version":1,"app":"2.5","exportedAt":1,"networks":[],
+            "sources":[{"id":3,"inputUrl":"https://www.pornhub.org/channels/brazzers","fetchUrl":"https://www.pornhub.org/channels/brazzers","type":"SCRAPE","name":"Brazzers · Pornhub","addedAt":1}],
+            "videos":[{"sourceId":3,"videoKey":"ph:abc","title":"T","link":"https://www.pornhub.org/view_video.php?viewkey=abc","firstSeenAt":1,"sortTime":1,"isNew":false,"isFavorite":true,"isWatched":false,"watchLater":false}]}"""
+        val p = pm("c")
+        val dao = db()
+        val bk = Backup(dao, NoLogos(), p)
+        val sum = bk.import(bk.parse(v1.toByteArray()), ImportMode.MERGE)
+        assertEquals(1, sum.sourcesAdded); assertEquals(1, sum.favourites); assertEquals(0, sum.pluginsRestored)
+        assertEquals("Brazzers · Pornhub", dao.allSources().single().name)
+    }
+}

@@ -1,0 +1,148 @@
+{
+  "schema": 1,
+  "id": "pornhub",
+  "name": "Pornhub",
+  "version": "1.0.0",
+  "author": "snehashri6296",
+  "description": "Channel, model and pornstar video lists; public HLS streams. No downloads.",
+  "hosts": [
+    "(^|\\.)pornhub\\.(com|org|net)$"
+  ],
+  "baseUrl": "https://www.pornhub.com",
+  "engine": "html",
+  "urls": {
+    "list": "https://www.pornhub.com/channels/{channel}/videos",
+    "next": "{url}?page={page}",
+    "details": "https://www.pornhub.com/view_video.php?viewkey={id}",
+    "search": "https://www.pornhub.com/video/search?search={query}"
+  },
+  "request": {
+    "cookies": "accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1",
+    "userAgent": "app",
+    "retryOn": [
+      403,
+      429,
+      503
+    ],
+    "retries": 1,
+    "backoffMs": 800,
+    "player": {
+      "referer": true,
+      "origin": true
+    },
+    "block": {
+      "hint": "Pornhub is blocked in India by government order, so Indian internet providers usually stop it.",
+      "bodyMarkers": [],
+      "statusMessages": {
+        "451": "Pornhub is not available in your region (HTTP 451)"
+      }
+    }
+  },
+  "sourceName": {
+    "page": true,
+    "sel": "title",
+    "regex": "^(.*?)(?: - |$)",
+    "replace": [
+      [
+        "'s Channel$",
+        ""
+      ]
+    ],
+    "template": "{} · Pornhub"
+  },
+  "list": {
+    "requireItems": true,
+    "items": {
+      "css": [
+        "ul#moreData li[data-video-vkey], ul#showAllChanelVideos li[data-video-vkey]",
+        "ul.videos li.pcVideoListItem[data-video-vkey]",
+        "ul#mostRecentSection li[data-video-vkey], ul#mostRecentVideosSection li[data-video-vkey]",
+        "ul.modelShorties__recent__videos li[data-video-vkey]"
+      ]
+    },
+    "fields": {
+      "id": {
+        "attr": "data-video-vkey"
+      },
+      "key": {
+        "attr": "data-video-vkey",
+        "template": "ph:{}"
+      },
+      "title": [
+        {
+          "sel": "a[href*=viewkey]",
+          "attr": "title"
+        },
+        {
+          "sel": "img",
+          "attr": "alt"
+        },
+        {
+          "sel": ".title a"
+        },
+        {
+          "attr": "data-video-vkey"
+        }
+      ],
+      "link": {
+        "attr": "data-video-vkey",
+        "template": "{origin}/view_video.php?viewkey={}"
+      },
+      "thumbnail": {
+        "sel": "img",
+        "attr": [
+          "data-image",
+          "data-mediumthumb",
+          "data-thumb_url",
+          "src"
+        ],
+        "abs": true
+      }
+    },
+    "next": "generic"
+  },
+  "details": {
+    "titleRemoveSuffix": [
+      " - Pornhub.com"
+    ],
+    "clear": [
+      "description",
+      "siteName"
+    ],
+    "fields": {
+      "siteName": {
+        "rule": {
+          "sel": ".video-detailed-info .usernameWrap a, .userInfo .usernameBadgesWrapper a"
+        },
+        "default": "Pornhub"
+      },
+      "performers": {
+        "sel": ".pornstarsWrapper a.pstar-list-btn, .pornstarsWrapper a[href*=/pornstar/]",
+        "attr": [
+          "ownText",
+          "text"
+        ],
+        "minLen": 2,
+        "maxLen": 40
+      },
+      "tags": {
+        "sel": ".categoriesWrapper a, .tagsWrapper a",
+        "minLen": 2,
+        "maxLen": 40,
+        "notMatch": "(?i)more|suggest"
+      }
+    },
+    "streams": {
+      "type": "jsonArrayAfter",
+      "marker": "\"mediaDefinitions\":",
+      "where": {
+        "format": "hls"
+      },
+      "url": "videoUrl",
+      "label": "{quality}p",
+      "hls": true
+    },
+    "streamOrder": "near720",
+    "download": "none"
+  }
+}

@@ -302,11 +302,14 @@ private fun openYouTube(context: Context, id: String) {
  */
 @OptIn(UnstableApi::class)
 fun buildPlayer(context: Context, pageUrl: String? = null): ExoPlayer {
+    // The site's plugin can turn the Referer/Origin off or add player headers
+    val plugin = com.sneha.videotracker.core.plugin.Plugins.forUrl(pageUrl)
     val headers = buildMap {
         pageUrl?.let { runCatching { java.net.URI(it) }.getOrNull() }?.let { u ->
-            put("Referer", "${u.scheme}://${u.host}/")
-            put("Origin", "${u.scheme}://${u.host}")
+            if (plugin?.playerReferer != false) put("Referer", "${u.scheme}://${u.host}/")
+            if (plugin?.playerOrigin != false) put("Origin", "${u.scheme}://${u.host}")
         }
+        plugin?.playerHeaders?.let { putAll(it) }
     }
     val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(SourceFetcher.sharedClient)
         .setUserAgent(SourceFetcher.APP_UA)

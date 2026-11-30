@@ -14,6 +14,9 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.sneha.videotracker.core.plugin.InstalledPlugin
+import com.sneha.videotracker.core.plugin.PluginOffer
+import com.sneha.videotracker.core.plugin.RejectedPlugin
 import java.net.URI
 
 sealed interface Section {
@@ -366,7 +369,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Backup (.rse) ----
     private val backup by lazy {
         val app = getApplication<Application>()
-        Backup(repo.dao, object : LogoStore {
+        Backup(repo.dao, plugins = pm, logos = object : LogoStore {
             override fun read(url: String): ByteArray? = runCatching {
                 app.contentResolver.openInputStream(Uri.parse(url))?.use { it.readBytes() }
             }.getOrNull()
@@ -423,12 +426,107 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Settings come back with a full restore; a merge keeps the phone's current layout
                 if (mode == ImportMode.REPLACE) p.settings?.let { prefs.setLayout(it) }
                 selectedSource.value = null
+                syncPlugins()
                 importSummary.value = s.copy(settingsRestored = mode == ImportMode.REPLACE && p.settings != null).text()
             } catch (e: Exception) {
                 messages.tryEmit("Import failed: ${e.message}")
             } finally { backupBusy.value = false }
         }
     }
+
+    // ---- Plugins ----
+    private val pm = (app as VideoTrackerApp).plugins
+    val installedPlugins = MutableStateFlow(pm.installed)
+    val rejectedPlugins = MutableStateFlow(pm.rejected)
+    val pluginBusy = MutableStateFlow<String?>(null)
+    val indexOffers = MutableStateFlow<List<PluginOffer>>(emptyList())
+    val indexUrls = MutableStateFlow(pm.indexUrls)
+    val storeOffers = MutableStateFlow<List<PluginOffer>>(emptyList())
+    val storeLoading = MutableStateFlow(false)
+    val storeError = MutableStateFlow<String?>(null)
+    val storeFolder = MutableStateFlow(pm.storeFolder)
+    val driveApiKey = MutableStateFlow(pm.driveApiKey)
+    /** First run with no plugins: offer "Install recommended plugins". */
+    val offerRecommended = MutableStateFlow(!pm.firstRunOffered && pm.installed.isEmpty())
+
+    init {
+        // Keep the plugin catalog fresh so sources can say which plugin they need (nothing is installed by this)
+        viewModelScope.launch(Dispatchers.IO) { runCatching { indexOffers.value = pm.fetchIndexes().first } }
+    }
+
+    private fun syncPlugins() {
+        installedPlugins.value = pm.installed; rejectedPlugins.value = pm.rejected
+        indexUrls.value = pm.indexUrls; storeFolder.value = pm.storeFolder; driveApiKey.value = pm.driveApiKey
+    }
+    fun reloadPlugins() { pm.reload(); syncPlugins() }
+
+    private fun pluginJob(label: String, block: suspend () -> String?) = viewModelScope.launch {
+        pluginBusy.value = label
+        try { withContext(Dispatchers.IO) { block() }?.let { messages.tryEmit(it) } }
+        catch (e: Exception) { messages.tryEmit(e.message ?: e.javaClass.simpleName) }
+        finally { syncPlugins(); pluginBusy.value = null }
+    }
+
+    /** A pasted .rse-plugin link, index.json link, or Drive file/folder link. */
+    fun installPluginUrl(url: String, onDone: () -> Unit = {}) = pluginJob("Installing…") {
+        val (p, offers) = pm.installFromUrl(url)
+        withContext(Dispatchers.Main) { onDone() }
+        if (p != null) { refreshAfterInstall(); "Installed ${p.name} ${p.version}" }
+        else { indexOffers.value = (indexOffers.value + offers).distinctBy { it.id + it.version + it.origin }; "Index added: ${offers.size} plugins available below" }
+    }
+
+    fun installOffer(o: PluginOffer) = pluginJob("Installing ${o.name}…") {
+        val p = pm.install(o); refreshAfterInstall(); "Installed ${p.name} ${p.version}"
+    }
+
+    fun installRecommended() = pluginJob("Installing recommended plugins…") {
+        pm.firstRunOffered = true; offerRecommended.value = false
+        val (offers, errors) = pm.fetchIndexes()
+        indexOffers.value = offers
+        val done = offers.filter { pm.status(it) != com.sneha.videotracker.core.plugin.PluginManager.STATUS_INSTALLED }
+            .mapNotNull { o -> runCatching { pm.install(o) }.getOrNull() }
+        refreshAfterInstall()
+        if (offers.isEmpty()) "Couldn't load the plugin list: ${errors.firstOrNull() ?: "empty"}" else "Installed ${done.size} plugins"
+    }
+
+    fun dismissRecommended() { pm.firstRunOffered = true; offerRecommended.value = false }
+
+    fun setPluginEnabled(id: String, on: Boolean) { pm.setEnabled(id, on); syncPlugins() }
+    fun removePlugin(id: String) { pm.remove(id); syncPlugins() }
+
+    fun checkPluginUpdates() = pluginJob("Checking for updates…") {
+        val (offers, errors) = pm.fetchIndexes()
+        val store = runCatching { pm.fetchStore() }.getOrDefault(emptyList())
+        indexOffers.value = offers
+        val ups = pm.updatesFrom(offers + store)
+        ups.forEach { pm.install(it) }
+        if (ups.isNotEmpty()) refreshAfterInstall()
+        when {
+            ups.isNotEmpty() -> "Updated: " + ups.joinToString { "${it.name} ${it.version}" }
+            errors.isNotEmpty() -> "No updates. ${errors.size} index(es) failed: ${errors.first()}"
+            else -> "All plugins are up to date"
+        }
+    }
+
+    fun removeIndex(url: String) { pm.indexUrls = pm.indexUrls - url; syncPlugins() }
+
+    fun loadStore() = viewModelScope.launch {
+        storeLoading.value = true; storeError.value = null
+        try { storeOffers.value = withContext(Dispatchers.IO) { pm.fetchStore() } }
+        catch (e: Exception) { storeError.value = e.message ?: e.javaClass.simpleName }
+        finally { storeLoading.value = false; syncPlugins() }
+    }
+
+    fun storeStatus(o: PluginOffer) = pm.status(o)
+
+    fun saveStoreSettings(folder: String, apiKey: String) {
+        pm.storeFolder = folder.ifBlank { com.sneha.videotracker.core.plugin.PluginManager.DEFAULT_STORE_FOLDER }
+        pm.driveApiKey = apiKey
+        syncPlugins(); loadStore()
+    }
+
+    /** Sources that were waiting for a plugin pick up right away. */
+    private fun refreshAfterInstall() { viewModelScope.launch(Dispatchers.Main) { refresh() } }
 
     suspend fun importLogo(uri: Uri): String? = withContext(Dispatchers.IO) {
         val app = getApplication<Application>()

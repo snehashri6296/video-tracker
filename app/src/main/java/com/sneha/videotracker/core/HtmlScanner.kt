@@ -4,6 +4,9 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
+import com.sneha.videotracker.core.plugin.PluginEngine
+import com.sneha.videotracker.core.plugin.Plugins
+import com.sneha.videotracker.core.plugin.SitePlugin
 
 /** Finds feeds advertised by a web page, or failing that, videos embedded in or linked from it. */
 object HtmlScanner {
@@ -23,8 +26,9 @@ object HtmlScanner {
             ?: runCatching { java.net.URI(baseUrl).host.removePrefix("www.") }.getOrDefault(baseUrl)
     }
 
-    fun scrapeVideos(html: String, baseUrl: String): List<FeedItem> {
-        Sites.listing(html, baseUrl)?.let { return it }
+    fun scrapeVideos(html: String, baseUrl: String, plugin: SitePlugin? = Plugins.forUrl(baseUrl)): List<FeedItem> {
+        plugin?.let { PluginEngine.listing(it, html, baseUrl) }?.let { return it }
+        val studioRule = PluginEngine.cardStudioRule(plugin)
         val doc: Document = Jsoup.parse(html, baseUrl)
         val pageTitle = doc.title().ifBlank { baseUrl }
         val out = LinkedHashMap<String, FeedItem>()
@@ -67,7 +71,7 @@ object HtmlScanner {
             add(FeedItem(id, title, YouTube.watchUrl(id), YouTube.thumbnail(id)))
         }
         // Video gallery cards: same-site links to video pages that carry a thumbnail
-        galleryCards(doc, baseUrl).forEach(::add)
+        galleryCards(doc, baseUrl, studioRule).forEach(::add)
         return out.values.toList()
     }
 
@@ -75,7 +79,7 @@ object HtmlScanner {
     private val dateText = Regex("""(?i)\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}, \d{4}\b|\b\d{4}-\d{2}-\d{2}\b""")
     private val galleryWords = Regex("""(?i)/(gallery|galleries|list|category|categories|tag|tags|search|page)(/|$)""")
 
-    private fun galleryCards(doc: Document, baseUrl: String): List<FeedItem> {
+    private fun galleryCards(doc: Document, baseUrl: String, studioRule: Any?): List<FeedItem> {
         val baseHost = hostOf(baseUrl) ?: return emptyList()
         val basePath = runCatching { URI(baseUrl).path }.getOrNull()
         val groups = LinkedHashMap<String, MutableList<Element>>()
@@ -101,7 +105,7 @@ object HtmlScanner {
                 thumbnail = thumb,
                 publishedAt = card?.let { cardDate(it) },
                 performers = cardPeople(card),
-                studio = cardSite(card),
+                studio = card?.let { PluginEngine.cardStudio(studioRule, it, baseUrl) },
             )
         }
     }
@@ -153,18 +157,13 @@ object HtmlScanner {
             ?.let { Dates.parse(dateText.find(it)?.value ?: it) }
     }
 
-    /** The network sub-site a card names, e.g. Nubiles' "CumSwappingSis" link under each video. */
-    private fun cardSite(card: Element?): String? =
-        card?.selectFirst("a.site-link, .site-link, .site-name, .sitename, [class*=site-name] a, [class*=sitename] a")
-            ?.text()?.trim()?.takeIf { it.length in 2..60 }
-
     private fun cardPeople(card: Element?): List<String> =
         card?.select("a.model, .models a, [class*=performer] a, [class*=actor] a, a[href*=/model/], a[href*=/pornstar/]")
             ?.map { it.text().trim() }?.filter { it.length in 2..40 }?.distinct().orEmpty()
 
     /** Link to the next (older) page of a paginated listing, if the page has one. */
-    fun nextPageUrl(html: String, baseUrl: String): String? {
-        Sites.nextPage(html, baseUrl)?.let { return it }
+    fun nextPageUrl(html: String, baseUrl: String, plugin: SitePlugin? = Plugins.forUrl(baseUrl)): String? {
+        if (plugin != null && !PluginEngine.usesGenericNext(plugin)) return PluginEngine.nextPage(plugin, html, baseUrl)
         val doc = Jsoup.parse(html, baseUrl)
         val candidates = doc.select("link[rel=next], a[rel=next], a.next, a.page-link.next, li.page_next a, a[class*=next], a[aria-label~=(?i)next]") +
             doc.select(".pagination a, nav a, [class*=pager] a").filter { a ->

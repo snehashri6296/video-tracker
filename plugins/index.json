@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "name": "Video Tracker plugins",
+  "plugins": [
+    {
+      "id": "analvids",
+      "name": "AnalVids",
+      "version": "1.0.0",
+      "file": "analvids.rse-plugin",
+      "hosts": [
+        "(^|\\.)analvids\\.com$"
+      ],
+      "sites": "https://www.analvids.com",
+      "engine": "html",
+      "description": "New videos and studio pages; studio read once from each new video's page; public preview clips (downloadable).",
+      "sha256": "33492fabc1aaced3be34ef862ec066d3380cd55182eb38b46aec48cb988ff9e9"
+    },
+    {
+      "id": "devilsfilm",
+      "name": "Devil's Film",
+      "version": "1.0.0",
+      "file": "devilsfilm.rse-plugin",
+      "hosts": [
+        "(^|\\.)devilsfilm\\.com$"
+      ],
+      "sites": "https://www.devilsfilm.com",
+      "engine": "gamma",
+      "description": "Network page with sub-sites (Out of the Family, Give Me Teens …) via the site's own public Algolia search; trailers play and download.",
+      "sha256": "6b9c7964bdfaa3ea9dbc3210f7e900fd6f9fa6d391262efb6f7d3aa8a3ef55eb"
+    },
+    {
+      "id": "doublepies",
+      "name": "Double Pies",
+      "version": "1.0.0",
+      "file": "doublepies.rse-plugin",
+      "hosts": [
+        "(^|\\.)doublepies\\.com$"
+      ],
+      "sites": "https://doublepies.com",
+      "engine": "htmlScanner",
+      "description": "Double Pies gallery (Nubiles-style cards with a sub-site label). Trailers play and download.",
+      "sha256": "723e531fd7a773810841881d5cf61931cc019bb0e8c08eb5dc5ffe937ef673e8"
+    },
+    {
+      "id": "nubiles",
+      "name": "Nubiles network",
+      "version": "1.0.0",
+      "file": "nubiles.rse-plugin",
+      "hosts": [
+        "(^|\\.)nubiles-porn\\.com$",
+        "(^|\\.)nubiles\\.net$",
+        "(^|\\.)nubilesporn\\.com$",
+        "(^|\\.)momsteachsex\\.com$",
+        "(^|\\.)myfamilypies\\.com$",
+        "(^|\\.)princesscum\\.com$",
+        "(^|\\.)familyswap\\.xxx$",
+        "(^|\\.)stepsiblingscaught\\.com$",
+        "(^|\\.)badteenspunished\\.com$",
+        "(^|\\.)nubilesunscripted\\.com$",
+        "(^|\\.)petiteballerinasfucked\\.com$",
+        "(^|\\.)driverxxx\\.com$",
+        "(^|\\.)cumswappingsis\\.com$",
+        "(^|\\.)thatsitcomshow\\.com$",
+        "(^|\\.)brattysis\\.com$",
+        "(^|\\.)deeplush\\.com$",
+        "(^|\\.)nfbusty\\.com$",
+        "(^|\\.)anilos\\.com$",
+        "(^|\\.)hotcrazymess\\.com$",
+        "(^|\\.)bountyhunterporn\\.com$",
+        "(^|\\.)teacherfucksteens\\.com$",
+        "(^|\\.)momlover\\.com$",
+        "(^|\\.)shesbreedingmaterial\\.com$",
+        "(^|\\.)youngermommy\\.com$",
+        "(^|\\.)caughtmycoach\\.com$",
+        "(^|\\.)lilsis\\.com$",
+        "(^|\\.)realitysis\\.com$",
+        "(^|\\.)daddyslilangel\\.com$",
+        "(^|\\.)momsboytoy\\.com$",
+        "(^|\\.)familyswap\\.com$"
+      ],
+      "sites": "https://nubiles-porn.com",
+      "engine": "htmlScanner",
+      "description": "Nubiles-family gallery pages; each card names its sub-site (MomsTeachSex, MyFamilyPies …) so the network gets sub-sites automatically. Trailers play and download.",
+      "sha256": "1c9c8db10ba44b4cc995dd5f6b87741ccbab6278a6a8c43b76faacffbca94e6c"
+    },
+    {
+      "id": "pornhub",
+      "name": "Pornhub",
+      "version": "1.0.0",
+      "file": "pornhub.rse-plugin",
+      "hosts": [
+        "(^|\\.)pornhub\\.(com|org|net)$"
+      ],
+      "sites": "https://www.pornhub.com",
+      "engine": "html",
+      "description": "Channel, model and pornstar video lists; public HLS streams. No downloads.",
+      "sha256": "afec61301367576164bee9358dc8a6f45f462644121d3a9038d39b8b1c58fc67"
+    },
+    {
+      "id": "puretaboo",
+      "name": "Pure Taboo",
+      "version": "1.0.0",
+      "file": "puretaboo.rse-plugin",
+      "hosts": [
+        "(^|\\.)puretaboo\\.com$"
+      ],
+      "sites": "https://www.puretaboo.com",
+      "engine": "gamma",
+      "description": "Latest videos via the site's own public Algolia search; trailers play and download.",
+      "sha256": "99779c8fe7add8e1f54c9db1112bc28e1a3413e98efed31e31a04f4701711e92"
+    },
+    {
+      "id": "xhamster",
+      "name": "xHamster",
+      "version": "1.0.0",
+      "file": "xhamster.rse-plugin",
+      "hosts": [
+        "xhamster[0-9]*\\.",
+        "(^|\\.)xhamster\\.desi$"
+      ],
+      "sites": "https://xhamster.com",
+      "engine": "jsonEmbedded",
+      "description": "Channel, creator and newest lists from the page's window.initials JSON; HLS first (the mp4 links are tied to one IP). Downloads only when the site marks a video downloadable.",
+      "sha256": "f48024229c6cb25ccbb48876ea91b236fbeab694fd6f5670c4ccd972d760de47"
+    }
+  ]
+}

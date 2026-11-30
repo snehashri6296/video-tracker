@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/snehashri6296/video-tracker/v3-plugins/docs/plugin.schema.json",
+  "title": "Video Tracker site plugin (.rse-plugin), schema 1",
+  "type": "object",
+  "required": ["schema", "id", "name", "version", "hosts"],
+  "properties": {
+    "schema": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$" },
+    "name": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "pattern": "^\\d+(\\.\\d+){0,3}$" },
+    "author": { "type": "string" },
+    "description": { "type": "string" },
+    "hosts": { "type": "array", "minItems": 1, "items": { "type": "string", "format": "regex" } },
+    "baseUrl": { "type": "string" },
+    "engine": { "enum": ["html", "jsonEmbedded", "htmlScanner", "gamma", "rss", "youtube"], "default": "html" },
+    "urls": { "type": "object", "properties": { "list": {"type":"string"}, "next": {"type":"string"}, "details": {"type":"string"}, "search": {"type":"string"} } },
+    "request": {
+      "type": "object",
+      "properties": {
+        "cookies": { "type": "string" },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+        "userAgent": { "enum": ["app", "browser", "appOnly", "auto"] },
+        "retryOn": { "type": "array", "items": { "type": "integer" } },
+        "retries": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "backoffMs": { "type": "integer", "minimum": 0 },
+        "player": { "type": "object", "properties": { "referer": {"type":"boolean"}, "origin": {"type":"boolean"}, "headers": {"type":"object"} } },
+        "block": { "type": "object", "properties": {
+          "hint": { "type": "string" },
+          "bodyMarkers": { "type": "array", "items": { "type": "string", "format": "regex" } },
+          "statusMessages": { "type": "object", "additionalProperties": { "type": "string" } } } }
+      }
+    },
+    "sourceName": { "$ref": "#/definitions/ruleOrList" },
+    "list": {
+      "type": "object",
+      "properties": {
+        "items": { "type": "object", "properties": {
+          "css": { "anyOf": [ {"type":"string"}, {"type":"array","items":{"type":"string"}} ] },
+          "embedded": { "type": "string" }, "json": { "type": "string" } } },
+        "fields": { "type": "object", "additionalProperties": { "$ref": "#/definitions/field" } },
+        "next": { "anyOf": [ { "enum": ["generic", "none"] }, { "$ref": "#/definitions/ruleOrList" },
+                             { "type": "object", "required": ["pagination"], "properties": { "pagination": { "type": "object" } } } ] },
+        "requireItems": { "type": "boolean" },
+        "studioLookup": { "$ref": "#/definitions/ruleOrList" },
+        "cardStudio": { "$ref": "#/definitions/ruleOrList" }
+      }
+    },
+    "details": {
+      "type": "object",
+      "properties": {
+        "embedded": { "type": "string" },
+        "clear": { "type": "array", "items": { "type": "string" } },
+        "titleRemoveSuffix": { "type": "array", "items": { "type": "string" } },
+        "fields": { "type": "object", "additionalProperties": { "$ref": "#/definitions/field" } },
+        "streams": { "type": "object", "properties": { "type": { "enum": ["css", "jsonArrayAfter"] } } },
+        "streamOrder": { "enum": ["asIs", "hlsFirst", "near720", "highestFirst"] },
+        "download": { "anyOf": [ { "enum": ["generic", "none", "bestUpTo720"] }, { "type": "object", "properties": { "jsonFlag": {"type":"string"}, "embedded": {"type":"string"} } } ] }
+      }
+    },
+    "algolia": { "type": "object", "required": ["keyRegex", "host", "latestIndex"] }
+  },
+  "definitions": {
+    "rule": {
+      "type": "object",
+      "properties": {
+        "sel": { "type": "string" }, "page": { "type": "boolean" },
+        "attr": { "anyOf": [ {"type":"string"}, {"type":"array","items":{"type":"string"}} ] },
+        "abs": { "type": "boolean" }, "srcset": { "type": "boolean" },
+        "json": { "type": "string" }, "embedded": { "type": "string" }, "fromUrl": { "type": "boolean" },
+        "regex": { "type": "string", "format": "regex" },
+        "replace": { "type": "array", "items": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 2 } },
+        "removeSuffix": { "type": "array", "items": { "type": "string" } },
+        "capitalize": { "type": "boolean" },
+        "match": { "type": "string", "format": "regex" }, "notMatch": { "type": "string", "format": "regex" },
+        "minLen": { "type": "integer" }, "maxLen": { "type": "integer" },
+        "parentContains": { "type": "string" }, "differentFrom": { "type": "string" },
+        "template": { "type": "string" }, "const": { "type": "string" }
+      }
+    },
+    "ruleOrList": { "anyOf": [ { "$ref": "#/definitions/rule" }, { "type": "array", "items": { "$ref": "#/definitions/rule" } }, { "type": "string" } ] },
+    "field": { "anyOf": [ { "$ref": "#/definitions/ruleOrList" },
+      { "type": "object", "required": ["rule"], "properties": { "rule": { "$ref": "#/definitions/ruleOrList" }, "fill": {"type":"boolean"},
+        "default": {"type":"string"}, "epoch": {"enum":["s","ms"]}, "dateFormat": {"type":"string"}, "durationFormat": {"enum":["hms"]} } } ] }
+  }
+}

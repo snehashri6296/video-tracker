@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "id": "xhamster",
+  "name": "xHamster",
+  "version": "1.0.0",
+  "author": "snehashri6296",
+  "description": "Channel, creator and newest lists from the page's window.initials JSON; HLS first (the mp4 links are tied to one IP). Downloads only when the site marks a video downloadable.",
+  "hosts": ["xhamster[0-9]*\\.", "(^|\\.)xhamster\\.desi$"],
+  "baseUrl": "https://xhamster.com",
+  "engine": "jsonEmbedded",
+  "urls": {
+    "list": "https://xhamster.com/channels/{channel}",
+    "next": "{url}/{page}",
+    "details": "https://xhamster.com/videos/{slug}",
+    "search": "https://xhamster.com/search/{query}"
+  },
+  "request": {
+    "userAgent": "app",
+    "retryOn": [403, 429, 503],
+    "player": { "referer": true, "origin": true }
+  },
+  "sourceName": { "embedded": "window.initials", "json": "channelInfo.inurl", "capitalize": true, "template": "{} · xHamster" },
+  "list": {
+    "requireItems": true,
+    "items": { "embedded": "window.initials", "json": "layoutPage.videoListProps.videoThumbProps[*]" },
+    "fields": {
+      "link": { "json": "pageURL" },
+      "key": { "json": "id", "template": "xh:{}" },
+      "title": [ { "json": "title" }, { "json": "pageURL", "regex": "([^/]+)$" } ],
+      "thumbnail": [ { "json": "imageURL" }, { "json": "thumbURL" } ],
+      "date": { "rule": { "json": "created" }, "epoch": "s" }
+    },
+    "next": { "pagination": {
+      "embedded": "window.initials",
+      "objects": ["layout.layoutBottomMobileProps.paginationProps", "layoutPage.paginationProps"],
+      "current": "currentPageNumber", "last": "lastPageNumber", "template": "pageLinkTemplate", "placeholder": "{#}"
+    } }
+  },
+  "details": {
+    "embedded": "window.initials",
+    "clear": ["description", "siteName"],
+    "fields": {
+      "title": { "json": "videoEntity.title" },
+      "description": { "json": "videoEntity.description", "differentFrom": "title" },
+      "thumbnail": { "rule": { "json": "videoEntity.thumbBig" }, "fill": true },
+      "siteName": { "rule": { "json": "videoModel.channelModel.channelName" }, "default": "xHamster" },
+      "studio": { "json": "videoModel.channelModel.channelName" },
+      "duration": { "json": "videoEntity.duration" },
+      "performers": { "json": "videoEntity.pornstarModels[*].name" },
+      "tags": { "json": "videoTagsComponent.tags[?isCategory|isTag].name" }
+    },
+    "streamOrder": "hlsFirst",
+    "download": { "jsonFlag": "videoEntity.isDownloadable" }
+  }
+}

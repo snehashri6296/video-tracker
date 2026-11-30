@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "id": "analvids",
+  "name": "AnalVids",
+  "version": "1.0.0",
+  "author": "snehashri6296",
+  "description": "New videos and studio pages; studio read once from each new video's page; public preview clips (downloadable).",
+  "hosts": ["(^|\\.)analvids\\.com$"],
+  "baseUrl": "https://www.analvids.com",
+  "engine": "html",
+  "urls": {
+    "list": "https://www.analvids.com/new-videos",
+    "next": "https://www.analvids.com/new-videos/{page}",
+    "details": "https://www.analvids.com/watch/{id}/{slug}",
+    "search": "https://www.analvids.com/search?query={query}"
+  },
+  "request": { "userAgent": "app", "player": { "referer": true, "origin": true } },
+  "sourceName": [
+    { "fromUrl": true, "regex": "/studios/([^/?#]+)", "template": "{} · AnalVids" },
+    { "fromUrl": true, "match": "new-videos", "const": "AnalVids · New videos" },
+    { "const": "AnalVids" }
+  ],
+  "list": {
+    "items": { "css": "div.card-scene[data-content]" },
+    "fields": {
+      "id": { "attr": "data-content" },
+      "key": { "attr": "data-content", "template": "av:{}" },
+      "link": [ { "sel": ".card-scene__text a[href*=/watch/]", "attr": "href", "abs": true }, { "sel": "a[href*=/watch/]", "attr": "href", "abs": true } ],
+      "title": [
+        { "sel": ".card-scene__text a[href*=/watch/]", "attr": ["title", "text"] },
+        { "sel": "a[href*=/watch/]", "attr": ["title", "text"] },
+        { "sel": "img", "attr": "alt" },
+        { "const": "Video {$id}" }
+      ],
+      "thumbnail": [
+        { "sel": "img", "attr": "data-src", "abs": true },
+        { "sel": "a[data-casting]", "attr": "data-casting", "regex": "(\\d+)", "template": "{origin}/casting/{$id}/{}" }
+      ],
+      "date": { "sel": ".card-scene__time .label, .card-scene__date, time" }
+    },
+    "next": { "sel": "a.__pagination_button--more", "attr": "href", "abs": true },
+    "studioLookup": { "sel": "a[href*=/studios/]", "parentContains": "Studio:" }
+  },
+  "details": {
+    "fields": {
+      "title": { "sel": "h1.watch__title", "attr": "ownText" },
+      "thumbnail": { "sel": "video", "attr": "data-poster", "abs": true },
+      "siteName": { "const": "AnalVids" },
+      "studio": { "sel": "a[href*=/studios/]", "parentContains": "Studio:" },
+      "date": { "rule": { "sel": ".bi-calendar3", "regex": "(20\\d{2}-\\d{2}-\\d{2})" }, "fill": true },
+      "duration": { "rule": { "sel": "video", "attr": "data-duration" }, "durationFormat": "hms", "fill": true },
+      "performers": { "sel": ".watch__title a[href*=/model/], .watch__title a[href*=/pornstar/], .watch__title ~ * a[href*=/model/]" },
+      "tags": { "sel": ".genres-list a[href*=/genre/]" }
+    },
+    "streams": { "type": "css", "items": "video source[src]", "url": { "attr": "src", "abs": true }, "label": { "attr": "size", "match": "^\\d+$", "template": "Preview {}p" }, "labelDefault": "Preview" },
+    "streamOrder": "highestFirst",
+    "download": "bestUpTo720"
+  }
+}

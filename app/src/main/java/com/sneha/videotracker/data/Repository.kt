@@ -14,7 +14,12 @@ import kotlinx.coroutines.withContext
 
 data class RefreshResult(val newVideos: Int, val failedSources: List<String>)
 
-class Repository(internal val dao: TrackerDao, private val fetcher: SourceFetcher = SourceFetcher()) {
+class Repository(
+    internal val dao: TrackerDao,
+    private val fetcher: SourceFetcher = SourceFetcher(),
+    /** Told about each refresh of a plugin-backed source (error null = worked), for the Plugins screen's "last error". */
+    private val pluginResult: (url: String, error: String?) -> Unit = { _, _ -> },
+) {
 
     val sources = dao.observeSources()
     val videos = dao.observeVideos()
@@ -102,7 +107,7 @@ class Repository(internal val dao: TrackerDao, private val fetcher: SourceFetche
         )
         if (studioFilter != null) dao.setStudioFilter(id, studioFilter.trim().ifBlank { null })
         val first = runCatching { fetcher.fetchPage(resolved.type, resolved.fetchUrl, null) }.getOrNull()
-        // A network-wide page (several sub-sites, e.g. Nubiles or Devil's Film): put it in a network of its own,
+        // A network-wide page (several sub-sites): put it in a network of its own,
         // so the left menu lists its sub-sites under it
         if (networkId == null && first != null && first.items.mapNotNull { it.studio }.distinct().size >= 2) {
             val nid = dao.allNetworks().firstOrNull { it.name.equals(resolved.name, true) }?.id
@@ -150,10 +155,12 @@ class Repository(internal val dao: TrackerDao, private val fetcher: SourceFetche
                     item.publishedAt?.let { dao.setPublishedIfMissing(s.id, item.key, it) }
                     if (item.performers.isNotEmpty() || item.tags.isNotEmpty()) savePeopleAndTags(s.id, item.key, item.performers, item.tags)
                 }
+                pluginResult(s.fetchUrl, null)
                 dao.updateSource(s.copy(lastRefreshedAt = now, lastError = null, nextCursor = if (s.nextCursor == null) page.next ?: END else s.nextCursor))
             }.onFailure { e ->
                 failed += "${s.name} (${e.message ?: e.javaClass.simpleName})"
                 dao.updateSource(s.copy(lastError = errorText(e)))
+                pluginResult(s.fetchUrl, e.message ?: e.javaClass.simpleName)
             }
         }
         RefreshResult(newCount, failed)

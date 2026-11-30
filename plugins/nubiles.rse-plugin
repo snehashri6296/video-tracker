@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "id": "nubiles",
+  "name": "Nubiles network",
+  "version": "1.0.0",
+  "author": "snehashri6296",
+  "description": "Nubiles-family gallery pages; each card names its sub-site (MomsTeachSex, MyFamilyPies …) so the network gets sub-sites automatically. Trailers play and download.",
+  "hosts": [
+    "(^|\\.)nubiles-porn\\.com$",
+    "(^|\\.)nubiles\\.net$",
+    "(^|\\.)nubilesporn\\.com$",
+    "(^|\\.)momsteachsex\\.com$",
+    "(^|\\.)myfamilypies\\.com$",
+    "(^|\\.)princesscum\\.com$",
+    "(^|\\.)familyswap\\.xxx$",
+    "(^|\\.)stepsiblingscaught\\.com$",
+    "(^|\\.)badteenspunished\\.com$",
+    "(^|\\.)nubilesunscripted\\.com$",
+    "(^|\\.)petiteballerinasfucked\\.com$",
+    "(^|\\.)driverxxx\\.com$",
+    "(^|\\.)cumswappingsis\\.com$",
+    "(^|\\.)thatsitcomshow\\.com$",
+    "(^|\\.)brattysis\\.com$",
+    "(^|\\.)deeplush\\.com$",
+    "(^|\\.)nfbusty\\.com$",
+    "(^|\\.)anilos\\.com$",
+    "(^|\\.)hotcrazymess\\.com$",
+    "(^|\\.)bountyhunterporn\\.com$",
+    "(^|\\.)teacherfucksteens\\.com$",
+    "(^|\\.)momlover\\.com$",
+    "(^|\\.)shesbreedingmaterial\\.com$",
+    "(^|\\.)youngermommy\\.com$",
+    "(^|\\.)caughtmycoach\\.com$",
+    "(^|\\.)lilsis\\.com$",
+    "(^|\\.)realitysis\\.com$",
+    "(^|\\.)daddyslilangel\\.com$",
+    "(^|\\.)momsboytoy\\.com$",
+    "(^|\\.)familyswap\\.com$"
+  ],
+  "baseUrl": "https://nubiles-porn.com",
+  "engine": "htmlScanner",
+  "urls": {
+    "list": "https://nubiles-porn.com/video/gallery",
+    "next": "https://nubiles-porn.com/video/gallery/{offset}",
+    "details": "https://nubiles-porn.com/video/watch/{id}/{slug}"
+  },
+  "request": {
+    "userAgent": "app",
+    "player": {
+      "referer": true,
+      "origin": true
+    }
+  },
+  "list": {
+    "cardStudio": {
+      "sel": "a.site-link, .site-link, .site-name, .sitename, [class*=site-name] a, [class*=sitename] a",
+      "minLen": 2,
+      "maxLen": 60
+    },
+    "next": "generic"
+  },
+  "details": {
+    "fields": {
+      "studio": {
+        "sel": "a.site-link, .content-pane-title a.site-link, .site-name a, .sitename a",
+        "removeSuffix": [
+          ".com",
+          ".net"
+        ],
+        "minLen": 2,
+        "maxLen": 60
+      }
+    }
+  }
+}

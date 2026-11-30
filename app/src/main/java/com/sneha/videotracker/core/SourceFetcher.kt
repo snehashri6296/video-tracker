@@ -5,6 +5,10 @@ import okhttp3.Request
 import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import com.sneha.videotracker.core.plugin.AlgoliaEngine
+import com.sneha.videotracker.core.plugin.PluginEngine
+import com.sneha.videotracker.core.plugin.Plugins
+import com.sneha.videotracker.core.plugin.SitePlugin
 
 /** [message] is a short, user-facing reason; [details] has everything useful for diagnosing (copyable in the UI). */
 class SourceException(message: String, val details: String = message) : Exception(message)
@@ -16,32 +20,42 @@ class SourceFetcher(
     private data class Page(val url: String, val body: String, val contentType: String?)
 
     private fun get(url: String): Page {
-        // Some sites (e.g. ones behind bot filters) answer 429 to a browser User-Agent sent from a
-        // non-browser client, while YouTube pages need a browser one. Try the likely one first, then the other.
-        val agents = if (YouTube.isYouTubeHost(url)) listOf(BROWSER_UA, APP_UA) else listOf(APP_UA, BROWSER_UA)
+        val plugin = Plugins.forUrl(url)
+        // Some sites answer 429 to a browser User-Agent sent from a non-browser client, while YouTube pages need a
+        // browser one. A plugin can say which to try first; the other one is the fallback.
+        val agents = when {
+            YouTube.isYouTubeHost(url) || plugin?.userAgent == "browser" -> listOf(BROWSER_UA, APP_UA)
+            plugin?.userAgent == "appOnly" -> listOf(APP_UA)
+            else -> listOf(APP_UA, BROWSER_UA)
+        }
+        val retryCodes = plugin?.retryOn ?: RETRY_CODES
         var lastCode = 0
         for ((i, ua) in agents.withIndex()) {
-            if (i > 0) Thread.sleep(700)
-            val req = Request.Builder().url(url)
+            if (i > 0) Thread.sleep(plugin?.backoffMs ?: 700)
+            val b = Request.Builder().url(url)
                 .header("User-Agent", ua)
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/rss+xml,*/*;q=0.8")
                 .header("Accept-Language", "en-US,en;q=0.9")
-                // Skip the EU cookie-consent interstitial on YouTube pages
-                .header("Cookie", "CONSENT=YES+1; SOCS=CAI" + (Sites.cookiesFor(url)?.let { "; $it" } ?: ""))
-                .build()
-            executeWithRetry(req, url, ua).use { resp ->
+                // Skip the EU cookie-consent interstitial on YouTube pages; plugins can add their own cookies
+                .header("Cookie", "CONSENT=YES+1; SOCS=CAI" + (plugin?.cookies?.let { "; $it" } ?: ""))
+            plugin?.headers?.forEach { (k, v) -> b.header(k, v) }
+            val req = b.build()
+            executeWithRetry(req, url, ua, plugin).use { resp ->
                 if (resp.isSuccessful) {
                     val body = resp.body?.string() ?: throw SourceException("Empty response from ${hostOf(url)}")
                     val finalUrl = resp.request.url.toString()
-                    blockPageReason(body, url, finalUrl)?.let { reason ->
-                        throw SourceException(reason, "$reason\nRequested: $url\nLanded on: $finalUrl\nHTTP ${resp.code}, ${body.length} chars\nPage title: ${pageTitle(body)}\nUser-Agent: $ua")
+                    (blockPageReason(body, url, finalUrl) ?: pluginBlockReason(plugin, body))?.let { reason ->
+                        throw SourceException(reason, "$reason\nRequested: $url\nLanded on: $finalUrl\nHTTP ${resp.code}, ${body.length} chars\nPage title: ${pageTitle(body)}\nUser-Agent: $ua\nPlugin: ${plugin ?: "none"}")
                     }
                     return Page(finalUrl, body, resp.header("Content-Type"))
                 }
                 lastCode = resp.code
-                if (resp.code !in RETRY_CODES) throw SourceException(
+                plugin?.statusMessages?.get(resp.code.toString())?.let { msg ->
+                    throw SourceException(msg, "$msg\nHTTP ${resp.code} ${resp.message}\nRequested: $url\nUser-Agent: $ua\nPlugin: $plugin")
+                }
+                if (resp.code !in retryCodes) throw SourceException(
                     "HTTP ${resp.code} ${resp.message} from ${hostOf(url)}",
-                    "HTTP ${resp.code} ${resp.message}\nRequested: $url\nLanded on: ${resp.request.url}\nUser-Agent: $ua\nServer: ${resp.header("Server")}",
+                    "HTTP ${resp.code} ${resp.message}\nRequested: $url\nLanded on: ${resp.request.url}\nUser-Agent: $ua\nServer: ${resp.header("Server")}\nPlugin: ${plugin ?: "none"}",
                 )
             }
         }
@@ -51,20 +65,26 @@ class SourceFetcher(
         )
     }
 
-    /** Runs the request, retrying once on a network error, and turns network failures into readable reasons. */
-    private fun executeWithRetry(req: Request, url: String, ua: String): okhttp3.Response {
+    private fun pluginBlockReason(p: SitePlugin?, body: String): String? {
+        val head = body.take(20000)
+        return p?.blockMarkers?.firstOrNull { it.containsMatchIn(head) }?.let { (p.blockHint ?: "${p.name} blocked the request") }
+    }
+
+    /** Runs the request, retrying on a network error, and turns network failures into readable reasons. */
+    private fun executeWithRetry(req: Request, url: String, ua: String, plugin: SitePlugin?): okhttp3.Response {
         var last: IOException? = null
-        repeat(2) { attempt ->
+        val tries = 1 + (plugin?.retries ?: 1).coerceIn(0, 4)
+        repeat(tries) { attempt ->
             try {
                 return client.newCall(req).execute()
             } catch (e: IOException) {
                 last = e
-                if (attempt == 0) Thread.sleep(800)
+                if (attempt < tries - 1) Thread.sleep((plugin?.backoffMs ?: 800) * (attempt + 1))
             }
         }
         val e = last!!
         val host = hostOf(url)
-        val blockedHint = if (Sites.isPornhub(url)) " Pornhub is blocked in India by government order, so Indian internet providers usually stop it." else ""
+        val blockedHint = plugin?.blockHint?.let { " $it" }.orEmpty()
         val reason = when (e) {
             is java.net.UnknownHostException -> "Couldn't look up $host (DNS failed). Your internet provider may be blocking this site.$blockedHint"
             is javax.net.ssl.SSLException -> "Secure connection to $host failed. Your network may be blocking or intercepting it.$blockedHint"
@@ -73,28 +93,42 @@ class SourceFetcher(
             else -> if (e.message?.contains("reset", true) == true) "Connection to $host was reset. Your network may be blocking this site.$blockedHint"
             else "Couldn't reach $host: ${e.message}"
         }
-        throw SourceException(reason, "$reason\n${e.javaClass.name}: ${e.message}\nRequested: $url\nUser-Agent: $ua")
+        throw SourceException(reason, "$reason\n${e.javaClass.name}: ${e.message}\nRequested: $url\nUser-Agent: $ua\nPlugin: ${plugin ?: "none"}")
+    }
+
+    /** Throws "needs plugin X" when a known plugin covers this site but isn't installed or is turned off. */
+    private fun requirePluginIfKnown(url: String) {
+        Plugins.missingFor(url)?.let { k ->
+            val msg = "Needs the \"${k.name}\" plugin. Open Plugins to install or turn it on."
+            throw SourceException(msg, "$msg\nSite: ${hostOf(url)}\nPlugin id: ${k.id}")
+        }
     }
 
     fun resolve(input: String): ResolvedSource {
         val url = normalize(input)
         try {
             if (YouTube.isYouTubeHost(url)) return resolveYouTube(url)
+            requirePluginIfKnown(url)
             val page = get(url)
             if (FeedParser.looksLikeFeed(page.body, page.contentType)) {
                 val feed = FeedParser.parse(page.body, page.url)
                 return ResolvedSource(SourceType.FEED, page.url, feed.title ?: hostOf(page.url))
             }
-            if (Sites.isPornhub(page.url) || Sites.isXHamster(page.url)) {
-                if (Sites.listing(page.body, page.url).isNullOrEmpty()) throw emptyListing(page)
-            }
-            Sites.listing(page.body, page.url)?.takeIf { it.isNotEmpty() }?.let {
-                val t = Sites.sourceName(page.body, page.url) ?: org.jsoup.Jsoup.parse(page.body).title().split(" - ", " | ").first().trim()
-                return ResolvedSource(SourceType.SCRAPE, page.url, t.ifBlank { hostOf(page.url) })
-            }
-            Gamma.config(page.body, page.url)?.let { cfg ->
-                val items = Gamma.latest(client, cfg, 5).items
-                if (items.isNotEmpty()) return ResolvedSource(SourceType.GAMMA, page.url, HtmlScanner.siteName(page.body, page.url).let(::cleanSiteName))
+            val plugin = Plugins.forUrl(page.url)
+            fun name() = plugin?.let { PluginEngine.sourceName(it, page.body, page.url) }
+            when (plugin?.engine) {
+                "html", "jsonEmbedded" -> {
+                    val items = PluginEngine.listing(plugin, page.body, page.url).orEmpty()
+                    if (items.isEmpty() && plugin.requireItems) throw emptyListing(page)
+                    if (items.isNotEmpty()) {
+                        val t = name() ?: org.jsoup.Jsoup.parse(page.body).title().split(" - ", " | ").first().trim()
+                        return ResolvedSource(SourceType.SCRAPE, page.url, t.ifBlank { hostOf(page.url) })
+                    }
+                }
+                "gamma" -> AlgoliaEngine.config(plugin, page.body, page.url)?.let { cfg ->
+                    val items = AlgoliaEngine.latest(client, cfg, 5).items
+                    if (items.isNotEmpty()) return ResolvedSource(SourceType.GAMMA, page.url, name() ?: HtmlScanner.siteName(page.body, page.url).let(::cleanSiteName))
+                }
             }
             for (feedUrl in HtmlScanner.discoverFeeds(page.body, page.url)) {
                 val feed = runCatching { get(feedUrl) }.getOrNull() ?: continue
@@ -104,7 +138,7 @@ class SourceFetcher(
             }
             val videos = HtmlScanner.scrapeVideos(page.body, page.url)
             if (videos.isEmpty()) throw SourceException("No feed or videos found on that page")
-            return ResolvedSource(SourceType.SCRAPE, page.url, HtmlScanner.siteName(page.body, page.url))
+            return ResolvedSource(SourceType.SCRAPE, page.url, name() ?: HtmlScanner.siteName(page.body, page.url))
         } catch (e: IOException) {
             throw SourceException("Couldn't reach ${hostOf(url)}: ${e.message}")
         }
@@ -126,18 +160,19 @@ class SourceFetcher(
 
     /**
      * Fetches one page. [cursor] null = the newest page; otherwise the value returned as [FetchResult.next]
-     * (a URL for scraped galleries, a page number for Gamma sites). Feeds (RSS, YouTube) have no paging.
+     * (a URL for scraped galleries, a page number for search-index sites). Feeds (RSS, YouTube) have no paging.
      */
     fun fetchPage(type: SourceType, fetchUrl: String, cursor: String?, knownStudio: (String) -> String? = { null }): FetchResult =
         fetchPageRaw(type, fetchUrl, cursor).let { r ->
-            if (type == SourceType.SCRAPE && Sites.needsStudioLookup(fetchUrl)) r.copy(items = withStudios(r.items, knownStudio)) else r
+            val p = Plugins.forUrl(fetchUrl)
+            if (type == SourceType.SCRAPE && p?.studioLookup != null) r.copy(items = withStudios(p, r.items, knownStudio)) else r
         }
 
     /**
      * Fills in each item's studio from its video page, for sites whose listing doesn't show it.
      * Videos whose studio we already know are skipped, so only new videos cost a request.
      */
-    private fun withStudios(items: List<FeedItem>, knownStudio: (String) -> String?): List<FeedItem> {
+    private fun withStudios(p: SitePlugin, items: List<FeedItem>, knownStudio: (String) -> String?): List<FeedItem> {
         val todo = items.filter { it.studio == null && knownStudio(it.key) == null }
         val found = java.util.concurrent.ConcurrentHashMap<String, String>()
         if (todo.isNotEmpty()) {
@@ -145,7 +180,7 @@ class SourceFetcher(
             try {
                 todo.map { item ->
                     pool.submit {
-                        runCatching { get(item.link) }.getOrNull()?.let { p -> Sites.studioFromPage(p.body, p.url) }?.let { found[item.key] = it }
+                        runCatching { get(item.link) }.getOrNull()?.let { pg -> PluginEngine.studioFromPage(p, pg.body, pg.url) }?.let { found[item.key] = it }
                     }
                 }.forEach { runCatching { it.get(30, java.util.concurrent.TimeUnit.SECONDS) } }
             } finally { pool.shutdownNow() }
@@ -154,6 +189,7 @@ class SourceFetcher(
     }
 
     private fun fetchPageRaw(type: SourceType, fetchUrl: String, cursor: String?): FetchResult = try {
+        if (type != SourceType.FEED) requirePluginIfKnown(fetchUrl)
         when (type) {
             SourceType.FEED -> {
                 val page = get(fetchUrl)
@@ -165,14 +201,16 @@ class SourceFetcher(
                 val next = HtmlScanner.nextPageUrl(page.body, page.url)
                     ?.takeIf { n -> listOfNotNull(fetchUrl, cursor, page.url).none { samePage(it, n) } }
                 val items = HtmlScanner.scrapeVideos(page.body, page.url)
-                if (items.isEmpty() && (Sites.isPornhub(page.url) || Sites.isXHamster(page.url))) throw emptyListing(page)
+                if (items.isEmpty() && Plugins.forUrl(page.url)?.requireItems == true) throw emptyListing(page)
                 FetchResult(items, next)
             }
             SourceType.GAMMA -> {
+                val plugin = Plugins.forUrl(fetchUrl)?.takeIf { it.engine == "gamma" }
+                    ?: throw SourceException("Needs a plugin for ${hostOf(fetchUrl)}. Open Plugins to install it.")
                 val page = get(fetchUrl)
                 // The search key in the page expires, so read a fresh one every time
-                val cfg = Gamma.config(page.body, page.url) ?: throw SourceException("Site layout changed: video search not found")
-                Gamma.latest(client, cfg, page = cursor?.toIntOrNull() ?: 0)
+                val cfg = AlgoliaEngine.config(plugin, page.body, page.url) ?: throw SourceException("Site layout changed: video search not found (plugin ${plugin.name} ${plugin.version})")
+                AlgoliaEngine.latest(client, cfg, page = cursor?.toIntOrNull() ?: 0)
             }
         }
     } catch (e: IOException) {
@@ -185,14 +223,18 @@ class SourceFetcher(
             return VideoDetails(pageUrl = link, title = fallbackTitle, thumbnail = YouTube.thumbnail(id), siteName = "YouTube", youTubeId = id)
         }
         try {
+            requirePluginIfKnown(link)
             val page = get(link)
-            Gamma.clipIdFromUrl(page.url)?.let { clip ->
-                Gamma.config(page.body, page.url)?.let { cfg ->
-                    Gamma.details(client, cfg, clip, link)?.let { return it }
+            val plugin = Plugins.forUrl(page.url)
+            if (plugin?.engine == "gamma") AlgoliaEngine.clipIdFromUrl(plugin, page.url)?.let { clip ->
+                AlgoliaEngine.config(plugin, page.body, page.url)?.let { cfg ->
+                    AlgoliaEngine.details(client, cfg, clip, link)?.let { return it }
                 }
             }
-            val d = Sites.enrich(DetailsExtractor.extract(page.body, page.url), page.body, page.url)
-            return d.copy(pageUrl = link, title = d.title.ifBlank { fallbackTitle }, studio = d.studio ?: Sites.studioFromPage(page.body, page.url))
+            val generic = DetailsExtractor.extract(page.body, page.url)
+            val d = plugin?.let { PluginEngine.enrich(it, generic, page.body, page.url) } ?: generic
+            return d.copy(pageUrl = link, title = d.title.ifBlank { fallbackTitle },
+                studio = d.studio ?: plugin?.let { PluginEngine.studioFromPage(it, page.body, page.url) })
         } catch (e: IOException) {
             throw SourceException("Couldn't reach ${hostOf(link)}: ${e.message}")
         }
@@ -201,11 +243,12 @@ class SourceFetcher(
     private fun emptyListing(page: Page): SourceException {
         val title = pageTitle(page.body)
         val reason = when {
-            Regex("(?i)age verification|verify your age|confirm your age").containsMatchIn(title + page.body.take(20000)) && !page.body.contains("data-video-vkey") ->
+            Regex("(?i)age verification|verify your age|confirm your age").containsMatchIn(title + page.body.take(20000)) ->
                 "${hostOf(page.url)} is asking for age verification in your region, which the app can't do"
             else -> "${hostOf(page.url)} loaded but showed no videos (page: \"$title\")"
         }
-        return SourceException(reason, "$reason\nLanded on: ${page.url}\n${page.body.length} chars, content-type ${page.contentType}\nPage title: $title\nStart of page: ${page.body.take(300).replace(Regex("\\s+"), " ")}")
+        val p = Plugins.forUrl(page.url)
+        return SourceException(reason, "$reason\nLanded on: ${page.url}\n${page.body.length} chars, content-type ${page.contentType}\nPage title: $title\nPlugin: ${p ?: "none"}\nStart of page: ${page.body.take(300).replace(Regex("\\s+"), " ")}")
     }
 
     companion object {
@@ -225,7 +268,7 @@ class SourceFetcher(
             else null
         }
 
-        /** "Taboo Porn Videos | Puretaboo" -> "Puretaboo" style clean-up for page titles used as names. */
+        /** "Some Videos | Sitename" -> "Sitename" style clean-up for page titles used as names. */
         fun cleanSiteName(name: String): String = name.split(" | ", " - ").last().trim().ifBlank { name }
 
         const val BROWSER_UA =

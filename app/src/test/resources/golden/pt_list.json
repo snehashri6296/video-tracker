@@ -1,0 +1,8 @@
+{
+  "config": {
+    "app": "TSMKFA364Q",
+    "filter": "channels.id:puretaboo AND upcoming:0",
+    "origin": "https://www.puretaboo.com"
+  },
+  "url": "https://www.puretaboo.com/en/videos/sort/latest"
+}

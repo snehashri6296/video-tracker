@@ -9,7 +9,7 @@ import org.junit.Test
 class LiveFetchTest {
     private val fetcher = SourceFetcher()
 
-    @Before fun onlyWhenLive() = assumeTrue(System.getProperty("live") == "true")
+    @Before fun onlyWhenLive() { assumeTrue(System.getProperty("live") == "true"); TestPlugins.load() }
 
     private fun check(input: String) {
         val r = fetcher.resolve(input)
@@ -32,7 +32,7 @@ class LiveFetchTest {
             check(url)
             val r = fetcher.resolve(url)
             val p1 = fetcher.fetchPage(r.type, r.fetchUrl, null)
-            println("PAGE1 $url items=${p1.items.size} next=${p1.next}")
+            println("PAGE1 $url name=${r.name} type=${r.type} items=${p1.items.size} next=${p1.next} studios=${p1.items.mapNotNull { it.studio }.distinct().size} first=${p1.items.firstOrNull()?.link}")
             if (p1.next != null) {
                 val p2 = fetcher.fetchPage(r.type, r.fetchUrl, p1.next)
                 val overlap = p2.items.count { a -> p1.items.any { it.key == a.key } }

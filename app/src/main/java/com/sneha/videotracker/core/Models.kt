@@ -3,7 +3,7 @@ package com.sneha.videotracker.core
 enum class SourceType {
     FEED,
     SCRAPE,
-    /** Sites on the Gamma/Adult Time platform: the page is JS-rendered from a public Algolia search index. */
+    /** Sites whose plugin uses the search-index engine: the page is JS-rendered from a public Algolia search index. */
     GAMMA,
 }
 
@@ -16,7 +16,7 @@ data class FeedItem(
     val publishedAt: Long? = null,
     val performers: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
-    /** Studio / label that made the video, when the site says (e.g. analvids shows it on each video page). */
+    /** Studio / label that made the video, when the site says (some sites show it on each video page). */
     val studio: String? = null,
     /** True when the site only gives the day, not the time (ordering then keeps the site's order within a day). */
     val dateOnly: Boolean = false,

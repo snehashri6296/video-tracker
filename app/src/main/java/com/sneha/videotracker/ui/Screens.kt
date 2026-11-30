@@ -27,7 +27,7 @@ import com.sneha.videotracker.data.WatchedMode
 import androidx.compose.ui.focus.focusRequester
 import kotlinx.coroutines.launch
 
-private enum class Page { FEED, SOURCES, NETWORKS, DOWNLOADS }
+private enum class Page { FEED, SOURCES, NETWORKS, DOWNLOADS, PLUGINS, STORE }
 
 @Composable
 fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: () -> Unit) {
@@ -42,6 +42,7 @@ fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: 
     }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     BackupDialogs(vm)
+    RecommendedPluginsDialog(vm)
     val openAdd = { addPrefill = ""; showAdd = true }
 
     when {
@@ -49,15 +50,18 @@ fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: 
         page == Page.SOURCES -> { BackHandler { page = Page.FEED }; SourcesScreen(vm, onBack = { page = Page.FEED }, onAdd = openAdd, snackbar) }
         page == Page.NETWORKS -> { BackHandler { page = Page.FEED }; NetworksScreen(vm, onBack = { page = Page.FEED }) }
         page == Page.DOWNLOADS -> { BackHandler { page = Page.FEED }; DownloadsScreen(vm, onMenu = { page = Page.FEED }) }
+        page == Page.PLUGINS -> { BackHandler { page = Page.FEED }; PluginsScreen(vm, onBack = { page = Page.FEED }, onStore = { page = Page.STORE }, snackbar) }
+        page == Page.STORE -> { BackHandler { page = Page.PLUGINS }; StoreScreen(vm, onBack = { page = Page.PLUGINS }, snackbar) }
         else -> MainShell(vm, snackbar, onAdd = openAdd, onSources = { page = Page.SOURCES }, onNetworks = { page = Page.NETWORKS },
-            onDownloads = { page = Page.DOWNLOADS })
+            onDownloads = { page = Page.DOWNLOADS }, onPlugins = { page = Page.PLUGINS }, onStore = { page = Page.STORE })
     }
     if (showAdd) AddSourceDialog(vm, addPrefill, onDismiss = { showAdd = false; vm.addError.value = null })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () -> Unit, onSources: () -> Unit, onNetworks: () -> Unit, onDownloads: () -> Unit) {
+private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () -> Unit, onSources: () -> Unit, onNetworks: () -> Unit, onDownloads: () -> Unit,
+                      onPlugins: () -> Unit, onStore: () -> Unit) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val section by vm.section.collectAsStateWithLifecycle()
@@ -131,6 +135,10 @@ private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () 
                         selected = false, onClick = { scope.launch { drawer.close() }; onNetworks() })
                     NavigationDrawerItem(icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Manage sources") },
                         selected = false, onClick = { scope.launch { drawer.close() }; onSources() })
+                    NavigationDrawerItem(icon = { Icon(Icons.Filled.Build, null) }, label = { Text("Plugins") },
+                        selected = false, onClick = { scope.launch { drawer.close() }; onPlugins() })
+                    NavigationDrawerItem(icon = { Icon(Icons.Filled.ShoppingCart, null) }, label = { Text("Plugin store") },
+                        selected = false, onClick = { scope.launch { drawer.close() }; onStore() })
                     Spacer(Modifier.height(16.dp))
                 }
             }

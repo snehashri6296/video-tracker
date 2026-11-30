@@ -4,6 +4,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DetailsTest {
+    @org.junit.Before fun plugins() = TestPlugins.load()
+
     @Test fun extractsPlayerSourcesAndMeta() {
         val html = """<html><head>
             <meta property="og:title" content="Site - Great Clip">
@@ -46,11 +48,12 @@ class DetailsTest {
     @Test fun gammaConfig() {
         val html = """window.env = {"api":{"algolia":{"applicationID":"TSMKFA364Q","apiKey":"abc=="}}};
             "SceneGrid":{"defaultFilter":"channels.id:puretaboo AND upcoming:0"}"""
-        val c = Gamma.config(html, "https://www.puretaboo.com/en/videos/sort/latest")!!
+        val pt = TestPlugins.get("puretaboo")
+        val c = com.sneha.videotracker.core.plugin.AlgoliaEngine.config(pt, html, "https://www.puretaboo.com/en/videos/sort/latest")!!
         assertEquals("TSMKFA364Q", c.appId)
         assertEquals("channels.id:puretaboo AND upcoming:0", c.filter)
         assertEquals("https://www.puretaboo.com", c.origin)
-        assertEquals("291650", Gamma.clipIdFromUrl("https://www.puretaboo.com/en/video/puretaboo/The-Replacement/291650"))
+        assertEquals("291650", com.sneha.videotracker.core.plugin.AlgoliaEngine.clipIdFromUrl(pt, "https://www.puretaboo.com/en/video/puretaboo/The-Replacement/291650"))
     }
 
     @Test fun xhamsterInitialsListingAndPaging() {
@@ -80,16 +83,16 @@ class DetailsTest {
             <div class="card-scene__text"><a href="https://www.analvids.com/watch/5631856/hard_spanking" title="Hard spanking">Hard spanking</a></div></div>
             <div class="card-scene" data-content="5584899"><div class="card-scene__view"><a href="https://www.analvids.com/watch/5584899/step"><img data-src="https://cdn.test/003.jpg" alt="Step" src="data:image/png;base64,AA"/></a></div><div class="card-scene__text"><a href="https://www.analvids.com/watch/5584899/step" title="Step">Step</a></div></div>
             <a href="https://www.analvids.com/new-videos/2" class="btn __pagination_button __pagination_button--more">Load more</a>"""
-        val items = Sites.listing(html, "https://www.analvids.com/new-videos")!!
+        val items = HtmlScanner.scrapeVideos(html, "https://www.analvids.com/new-videos")
         assertEquals(2, items.size)
         assertEquals("av:5631856", items[0].key)
         assertEquals("https://www.analvids.com/casting/5631856/1273155051", items[0].thumbnail)
         assertNotNull(items[0].publishedAt)
         assertEquals("https://cdn.test/003.jpg", items[1].thumbnail)
-        assertEquals("https://www.analvids.com/new-videos/2", Sites.nextPage(html, "https://www.analvids.com/new-videos"))
+        assertEquals("https://www.analvids.com/new-videos/2", HtmlScanner.nextPageUrl(html, "https://www.analvids.com/new-videos"))
         val watch = """<h1 class="watch__title h2">Hard spanking<span>featuring&nbsp;<a href="https://www.analvids.com/model/1/actorfab">Actorfab</a></span></h1>
             <div class="genres-list"><span class="fw-bold">Studio:&nbsp;</span><a href="https://www.analvids.com/studios/ActorFabxxx">ActorFabxxx</a></div>"""
-        assertEquals("ActorFabxxx", Sites.studioFromPage(watch, "https://www.analvids.com/watch/5631856/x"))
+        assertEquals("ActorFabxxx", com.sneha.videotracker.core.plugin.PluginEngine.studioFromPage(TestPlugins.get("analvids"), watch, "https://www.analvids.com/watch/5631856/x"))
     }
 
     @Test fun dayOnlyOrdering() {

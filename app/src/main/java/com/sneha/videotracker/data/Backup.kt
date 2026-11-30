@@ -30,6 +30,7 @@ data class ImportSummary(
     val favourites: Int, val watchLater: Int, val watched: Int,
     val settingsRestored: Boolean,
     val exportedAt: Long?, val fromVersion: String?,
+    val pluginsRestored: Int = 0, val pluginsRejected: Int = 0,
 ) {
     fun text() = buildString {
         append(if (mode == ImportMode.REPLACE) "Replaced everything with the backup.\n" else "Merged the backup into your data.\n")
@@ -38,15 +39,16 @@ data class ImportSummary(
         append("Videos: $videosAdded added" + (if (videosUpdated > 0) ", $videosUpdated updated" else "") + "\n")
         append("In the backup: $favourites favourites, $watchLater watch later, $watched watched")
         if (settingsRestored) append("\nLayout settings restored")
+        if (pluginsRestored > 0 || pluginsRejected > 0) append("\nPlugins: $pluginsRestored restored" + (if (pluginsRejected > 0) ", $pluginsRejected invalid skipped" else ""))
     }
 }
 
 /**
  * Backup file (.rse): a zip with one entry, backup.json — versioned JSON with networks (logos embedded as base64),
  * sources (URLs, filters, network), videos (with favourite / watch later / watched / new flags and sub-site) and
- * settings. Downloads aren't included (they're files on the phone).
+ * settings, and (format 2) installed plugins and plugin index URLs. Downloads aren't included (they're files on the phone).
  */
-class Backup(private val dao: TrackerDao, private val logos: LogoStore) {
+class Backup(private val dao: TrackerDao, private val logos: LogoStore, private val plugins: com.sneha.videotracker.core.plugin.PluginManager? = null) {
 
     suspend fun export(settings: LayoutPrefs, appVersion: String, now: Long = System.currentTimeMillis()): ByteArray {
         val root = JSONObject()
@@ -78,6 +80,8 @@ class Backup(private val dao: TrackerDao, private val logos: LogoStore) {
                     .put("watchLater", v.watchLater).putOpt("performers", v.performers).putOpt("tags", v.tags).putOpt("studio", v.studio))
             }
         })
+        // v2: installed plugin files (with enabled state) and plugin index / store settings
+        plugins?.let { root.put("plugins", it.exportJson()) }
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
             zip.putNextEntry(ZipEntry(ENTRY))
@@ -191,13 +195,16 @@ class Backup(private val dao: TrackerDao, private val logos: LogoStore) {
         }
         videos.forEach { if (it.isFavorite) fav++; if (it.watchLater) later++; if (it.isWatched) watched++ }
 
+        val (pOk, pBad) = root.optJSONObject("plugins")?.let { pl -> plugins?.importJson(pl, mode == ImportMode.REPLACE) } ?: (0 to 0)
         return ImportSummary(mode, netAdded, netMatched, srcAdded, srcMatched, vAdded, vUpdated, fav, later, watched,
-            settingsRestored = p.settings != null, exportedAt = p.exportedAt, fromVersion = root.optString("app").ifBlank { null })
+            settingsRestored = p.settings != null, exportedAt = p.exportedAt, fromVersion = root.optString("app").ifBlank { null },
+            pluginsRestored = pOk, pluginsRejected = pBad)
     }
 
     companion object {
         const val FORMAT = "videotracker-backup"
-        const val VERSION = 1
+        /** 1 = v2.5 (still imported); 2 = v3.0, adds "plugins". */
+        const val VERSION = 2
         const val ENTRY = "backup.json"
         const val EXT = "rse"
 

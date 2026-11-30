@@ -1,0 +1,8 @@
+{
+  "config": {
+    "app": "TSMKFA364Q",
+    "filter": "channels.id:devilsfilm AND upcoming:0 AND NOT categories.name:'Behind The Scenes'",
+    "origin": "https://www.devilsfilm.com"
+  },
+  "url": "https://www.devilsfilm.com/en/videos"
+}

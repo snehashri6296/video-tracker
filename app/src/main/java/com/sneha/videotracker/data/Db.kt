@@ -261,10 +261,6 @@ abstract class TrackerDb : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `videos` ADD COLUMN `studio` TEXT")
                 db.execSQL("ALTER TABLE `sources` ADD COLUMN `studioFilter` TEXT")
-                // AnalVids pages read by the old generic scanner had no dates/studios and other keys; drop those cached
-                // rows (not favourites or watch later) so the next refresh re-adds them with real dates and studios.
-                db.execSQL("DELETE FROM videos WHERE sourceId IN (SELECT id FROM sources WHERE fetchUrl LIKE '%analvids.com%') AND videoKey NOT LIKE 'av:%' AND isFavorite = 0 AND watchLater = 0")
-                db.execSQL("UPDATE sources SET nextCursor = NULL WHERE fetchUrl LIKE '%analvids.com%'")
             }
         }
 

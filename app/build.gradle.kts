@@ -13,8 +13,8 @@ android {
         applicationId = "com.sneha.videotracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "2.5"
+        versionCode = 9
+        versionName = "3.0"
     }
     buildTypes {
         release { isMinifyEnabled = false }
@@ -36,6 +36,11 @@ tasks.withType<Test> {
     systemProperty("live", System.getProperty("live") ?: "false")
     systemProperty("url", System.getProperty("url") ?: "")
     systemProperty("details", System.getProperty("details") ?: "")
+    systemProperty("capture", System.getProperty("capture") ?: "false")
+    systemProperty("store", System.getProperty("store") ?: "")
+    systemProperty("index", System.getProperty("index") ?: "")
+    systemProperty("pluginsDir", rootProject.file("plugins").absolutePath)
+    systemProperty("goldenDir", rootProject.file("app/src/test/resources/golden").absolutePath)
     testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
 }
 
