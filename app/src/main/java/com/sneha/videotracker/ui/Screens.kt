@@ -359,6 +359,16 @@ private fun LayoutMenu(vm: MainViewModel) {
             DropdownMenuItem(text = { Text("Import backup") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) },
                 onClick = { open = false; importer.launch(arrayOf("*/*")) })
             HorizontalDivider()
+            val dns by vm.secureDns.collectAsStateWithLifecycle()
+            Text("Secure DNS", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            com.sneha.videotracker.core.SecureDns.Provider.entries.forEach { p ->
+                DropdownMenuItem(
+                    text = { Text(p.label) },
+                    leadingIcon = { RadioButton(selected = dns == p, onClick = null) },
+                    onClick = { vm.setSecureDns(p) },
+                )
+            }
+            HorizontalDivider()
             Text("Layout", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             LayoutMode.entries.forEach { m ->
                 DropdownMenuItem(

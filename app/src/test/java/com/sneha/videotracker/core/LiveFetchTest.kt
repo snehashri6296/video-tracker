@@ -54,5 +54,20 @@ class LiveFetchTest {
         }
     }
 
+    @Test fun secureDnsResolvesAndFetches() {
+        for (pr in listOf(SecureDns.Provider.CLOUDFLARE, SecureDns.Provider.GOOGLE)) {
+            SecureDns.provider = pr
+            val ips = SecureDns.lookup("www.pornhub.org")
+            println("$pr -> $ips ${SecureDns.describe()}")
+            org.junit.Assert.assertTrue(ips.isNotEmpty()); org.junit.Assert.assertNull(SecureDns.lastFallback)
+        }
+        // plugin forces DoH even with the setting off
+        SecureDns.provider = SecureDns.Provider.OFF
+        org.junit.Assert.assertEquals(SecureDns.Provider.CLOUDFLARE, SecureDns.providerFor("ei.phncdn.com"))
+        check("https://www.pornhub.org/channels/brazzers")
+        println(SecureDns.describe("www.pornhub.org"))
+        SecureDns.provider = SecureDns.Provider.CLOUDFLARE
+    }
+
     @Test fun websiteDiscovery() = check("https://www.theverge.com")
 }

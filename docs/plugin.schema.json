@@ -25,6 +25,10 @@
         "retries": { "type": "integer", "minimum": 0, "maximum": 4 },
         "backoffMs": { "type": "integer", "minimum": 0 },
         "player": { "type": "object", "properties": { "referer": {"type":"boolean"}, "origin": {"type":"boolean"}, "headers": {"type":"object"} } },
+        "network": { "type": "object", "additionalProperties": false, "properties": {
+          "secureDns": { "type": "boolean", "description": "Always resolve this site's hosts with DNS-over-HTTPS, even when the app's Secure DNS setting is Off" },
+          "provider": { "enum": ["cloudflare", "google"], "description": "DoH provider to use; default = the app's setting, or Cloudflare when that is Off" },
+          "hosts": { "type": "array", "items": { "type": "string", "format": "regex" }, "description": "Extra hosts (e.g. the video CDN) that get the same treatment" } } },
         "block": { "type": "object", "properties": {
           "hint": { "type": "string" },
           "bodyMarkers": { "type": "array", "items": { "type": "string", "format": "regex" } },

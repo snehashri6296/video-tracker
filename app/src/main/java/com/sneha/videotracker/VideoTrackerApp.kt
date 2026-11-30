@@ -17,9 +17,16 @@ class VideoTrackerApp : Application() {
         })
     }
     val prefs by lazy { Prefs(this) }
+    val settings: android.content.SharedPreferences by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
+
+    companion object { const val KEY_DNS = "secure_dns" }
 
     override fun onCreate() {
         super.onCreate()
+        // Secure DNS (DoH) setting: Cloudflare unless changed
+        com.sneha.videotracker.core.SecureDns.provider = runCatching {
+            com.sneha.videotracker.core.SecureDns.Provider.valueOf(settings.getString(KEY_DNS, null) ?: "CLOUDFLARE")
+        }.getOrDefault(com.sneha.videotracker.core.SecureDns.Provider.CLOUDFLARE)
         plugins // load and register plugins before anything fetches
     }
 }

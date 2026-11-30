@@ -99,7 +99,7 @@
     {
       "id": "pornhub",
       "name": "Pornhub",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "file": "pornhub.rse-plugin",
       "hosts": [
         "(^|\\.)pornhub\\.(com|org|net)$"
@@ -107,7 +107,7 @@
       "sites": "https://www.pornhub.com",
       "engine": "html",
       "description": "Channel, model and pornstar video lists; public HLS streams. No downloads.",
-      "sha256": "afec61301367576164bee9358dc8a6f45f462644121d3a9038d39b8b1c58fc67"
+      "sha256": "c32022ee72b57ad9ae4d1a7e4777774d9b723b12144c79692014f1cda29e5614"
     },
     {
       "id": "puretaboo",

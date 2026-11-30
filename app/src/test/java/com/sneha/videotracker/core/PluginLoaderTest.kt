@@ -35,6 +35,25 @@ class PluginLoaderTest {
         rejects(minimal.replace("}", ",\"list\":{\"items\":{\"css\":\"div[[\"}}}").replace("}}}}", "}}}").replace("htmlScanner", "html"), "selector")
     }
 
+    @Test fun networkSecureDns() {
+        val withNet = minimal.replace("\"engine\"", "\"request\":{\"network\":{\"secureDns\":true,\"provider\":\"google\",\"hosts\":[\"(^|\\\\.)cdn\\\\.test$\"]}},\"engine\"")
+        val p = SitePlugin.parse(withNet)
+        assertTrue(p.forceSecureDns)
+        assertEquals("google", p.secureDnsProvider)
+        assertTrue(p.coversNetworkHost("www.demo.test")); assertTrue(p.coversNetworkHost("x.cdn.test")); assertFalse(p.coversNetworkHost("other.test"))
+        rejects(withNet.replace("\"google\"", "\"quad9\""), "provider")
+        rejects(withNet.replace("\"secureDns\":true", "\"secureDns\":\"yes\""), "secureDns")
+        rejects(withNet.replace("(^|\\\\.)cdn", "(cdn"), "request.network host")
+        try {
+            Plugins.set(listOf(p))
+            com.sneha.videotracker.core.SecureDns.provider = com.sneha.videotracker.core.SecureDns.Provider.OFF
+            assertEquals(com.sneha.videotracker.core.SecureDns.Provider.GOOGLE, com.sneha.videotracker.core.SecureDns.providerFor("x.cdn.test"))
+            assertEquals(com.sneha.videotracker.core.SecureDns.Provider.OFF, com.sneha.videotracker.core.SecureDns.providerFor("other.test"))
+            Plugins.set(listOf(SitePlugin.parse(withNet.replace(",\"provider\":\"google\"", ""))))
+            assertEquals(com.sneha.videotracker.core.SecureDns.Provider.CLOUDFLARE, com.sneha.videotracker.core.SecureDns.providerFor("www.demo.test"))
+        } finally { Plugins.set(emptyList()); com.sneha.videotracker.core.SecureDns.provider = com.sneha.videotracker.core.SecureDns.Provider.CLOUDFLARE }
+    }
+
     @Test fun loadsOnlyValidFilesFromItsDirectory() {
         val m = tmp()
         File(m.dir, "demo.rse-plugin").writeText(minimal)

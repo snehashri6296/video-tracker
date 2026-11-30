@@ -13,8 +13,8 @@ android {
         applicationId = "com.sneha.videotracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "3.0"
+        versionCode = 10
+        versionName = "3.1"
     }
     buildTypes {
         release { isMinifyEnabled = false }
@@ -58,6 +58,7 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.okhttp)
+    implementation(libs.okhttp.doh)
     implementation(libs.jsoup)
     implementation(libs.coil.compose)
     implementation(libs.media3.exoplayer)

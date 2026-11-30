@@ -40,7 +40,8 @@ class SourceFetcher(
                 .header("Cookie", "CONSENT=YES+1; SOCS=CAI" + (plugin?.cookies?.let { "; $it" } ?: ""))
             plugin?.headers?.forEach { (k, v) -> b.header(k, v) }
             val req = b.build()
-            executeWithRetry(req, url, ua, plugin).use { resp ->
+            // A reset/refused connection is retried with the next User-Agent (some filters only reset non-browser clients)
+            (executeWithRetry(req, url, ua, plugin, isLast = i == agents.lastIndex) ?: continue).use { resp ->
                 if (resp.isSuccessful) {
                     val body = resp.body?.string() ?: throw SourceException("Empty response from ${hostOf(url)}")
                     val finalUrl = resp.request.url.toString()
@@ -71,7 +72,7 @@ class SourceFetcher(
     }
 
     /** Runs the request, retrying on a network error, and turns network failures into readable reasons. */
-    private fun executeWithRetry(req: Request, url: String, ua: String, plugin: SitePlugin?): okhttp3.Response {
+    private fun executeWithRetry(req: Request, url: String, ua: String, plugin: SitePlugin?, isLast: Boolean = true): okhttp3.Response? {
         var last: IOException? = null
         val tries = 1 + (plugin?.retries ?: 1).coerceIn(0, 4)
         repeat(tries) { attempt ->
@@ -83,8 +84,13 @@ class SourceFetcher(
             }
         }
         val e = last!!
+        val resetLike = e is java.net.SocketException || e is javax.net.ssl.SSLException || e is java.net.ConnectException
+        if (!isLast && resetLike) return null
         val host = hostOf(url)
-        val blockedHint = plugin?.blockHint?.let { " $it" }.orEmpty()
+        val usedDns = SecureDns.providerFor(req.url.host)
+        val dnsHint = if (usedDns == SecureDns.Provider.OFF) " Try turning Secure DNS on in ⋮ > Secure DNS."
+            else " Try changing the Secure DNS provider in ⋮ > Secure DNS."
+        val blockedHint = plugin?.blockHint?.let { " $it" }.orEmpty() + dnsHint
         val reason = when (e) {
             is java.net.UnknownHostException -> "Couldn't look up $host (DNS failed). Your internet provider may be blocking this site.$blockedHint"
             is javax.net.ssl.SSLException -> "Secure connection to $host failed. Your network may be blocking or intercepting it.$blockedHint"
@@ -93,7 +99,7 @@ class SourceFetcher(
             else -> if (e.message?.contains("reset", true) == true) "Connection to $host was reset. Your network may be blocking this site.$blockedHint"
             else "Couldn't reach $host: ${e.message}"
         }
-        throw SourceException(reason, "$reason\n${e.javaClass.name}: ${e.message}\nRequested: $url\nUser-Agent: $ua\nPlugin: ${plugin ?: "none"}")
+        throw SourceException(reason, "$reason\n${e.javaClass.name}: ${e.message}\nRequested: $url\nUser-Agent: $ua\nPlugin: ${plugin ?: "none"}\n${SecureDns.describe(req.url.host)}")
     }
 
     /** Throws "needs plugin X" when a known plugin covers this site but isn't installed or is turned off. */
@@ -280,6 +286,7 @@ class SourceFetcher(
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
+            .dns(SecureDns)
             .build()
 
         /** Same page ignoring a trailing slash before the query, e.g. /gallery/?x vs /gallery?x. */

@@ -42,6 +42,15 @@ class SitePlugin private constructor(val json: JSONObject) {
     val playerOrigin: Boolean get() = request.optJSONObject("player")?.optBoolean("origin", true) ?: true
     val playerHeaders: Map<String, String> get() = request.optJSONObject("player")?.optJSONObject("headers").toStringMap()
 
+    // ---- network: force DNS-over-HTTPS for this site even when the app setting is off ----
+    private val network: JSONObject? get() = request.optJSONObject("network")
+    val forceSecureDns: Boolean get() = network?.optBoolean("secureDns", false) ?: false
+    /** "cloudflare" | "google" | null (= the app's setting, or Cloudflare when that is off) */
+    val secureDnsProvider: String? get() = network?.optString("provider")?.ifBlank { null }
+    /** Extra hosts (e.g. the site's video CDN) that get the same DNS treatment. */
+    val networkHostPatterns: List<Regex> by lazy { network?.optJSONArray("hosts").strings().map { Regex(it, RegexOption.IGNORE_CASE) } }
+    fun coversNetworkHost(host: String) = matchesHost(host) || networkHostPatterns.any { it.containsMatchIn(host.lowercase()) }
+
     val requireItems: Boolean get() = list?.optBoolean("requireItems", false) ?: false
     val studioLookup: Any? get() = list?.opt("studioLookup")
 
@@ -69,6 +78,14 @@ class SitePlugin private constructor(val json: JSONObject) {
             if (engine !in ENGINES) throw PluginException("Plugin \"$id\": unknown engine \"$engine\"")
             if (engine in setOf("html", "jsonEmbedded") && o.optJSONObject("list")?.opt("items") == null)
                 throw PluginException("Plugin \"$id\": list.items is required for the $engine engine")
+            o.optJSONObject("request")?.opt("network")?.let { n ->
+                if (n !is JSONObject) throw PluginException("Plugin \"$id\": request.network must be an object")
+                if (n.has("secureDns") && n.opt("secureDns") !is Boolean) throw PluginException("Plugin \"$id\": request.network.secureDns must be true or false")
+                n.optString("provider").takeIf { it.isNotBlank() }?.let { pr ->
+                    if (pr !in setOf("cloudflare", "google")) throw PluginException("Plugin \"$id\": request.network.provider must be \"cloudflare\" or \"google\" (got \"$pr\")")
+                }
+                n.optJSONArray("hosts").strings().forEach { h -> runCatching { Regex(h) }.getOrElse { throw PluginException("Plugin \"$id\": bad request.network host pattern \"$h\"") } }
+            }
             // Every regex in the file must compile, so a bad plugin fails at install, not during a refresh
             checkRegexes(o, id)
             return SitePlugin(o)
@@ -124,6 +141,9 @@ object Plugins {
         val host = runCatching { java.net.URI(url ?: return null).host }.getOrNull()?.lowercase() ?: return null
         return known.firstOrNull { k -> k.hosts.any { it.containsMatchIn(host) } }
     }
+
+    /** Plugin that asks for DNS-over-HTTPS for [host] (its own hosts or request.network.hosts), if any. */
+    fun forcingSecureDns(host: String): SitePlugin? = active.firstOrNull { it.forceSecureDns && it.coversNetworkHost(host) }
 
     fun forUrl(url: String?): SitePlugin? {
         val host = runCatching { java.net.URI(url ?: return null).host }.getOrNull()?.lowercase() ?: return null

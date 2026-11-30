@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "pornhub",
   "name": "Pornhub",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "snehashri6296",
   "description": "Channel, model and pornstar video lists; public HLS streams. No downloads.",
   "hosts": [
@@ -36,6 +36,13 @@
       "statusMessages": {
         "451": "Pornhub is not available in your region (HTTP 451)"
       }
+    },
+    "network": {
+      "secureDns": true,
+      "provider": "cloudflare",
+      "hosts": [
+        "(^|\\.)phncdn\\.com$"
+      ]
     }
   },
   "sourceName": {

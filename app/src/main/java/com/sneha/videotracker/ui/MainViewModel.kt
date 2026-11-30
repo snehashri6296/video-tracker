@@ -528,6 +528,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Sources that were waiting for a plugin pick up right away. */
     private fun refreshAfterInstall() { viewModelScope.launch(Dispatchers.Main) { refresh() } }
 
+    // ---- Secure DNS ----
+    val secureDns = MutableStateFlow(com.sneha.videotracker.core.SecureDns.provider)
+    fun setSecureDns(p: com.sneha.videotracker.core.SecureDns.Provider) {
+        com.sneha.videotracker.core.SecureDns.provider = p
+        secureDns.value = p
+        (getApplication<Application>() as VideoTrackerApp).settings.edit().putString(VideoTrackerApp.KEY_DNS, p.name).apply()
+        // Drop open connections so the next request resolves again with the new setting
+        com.sneha.videotracker.core.SourceFetcher.sharedClient.connectionPool.evictAll()
+        messages.tryEmit("Secure DNS: ${p.label}")
+    }
+
     suspend fun importLogo(uri: Uri): String? = withContext(Dispatchers.IO) {
         val app = getApplication<Application>()
         runCatching {

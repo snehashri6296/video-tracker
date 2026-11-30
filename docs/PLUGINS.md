@@ -52,6 +52,11 @@ Per-plugin state is kept in `filesDir/plugin-state.json`: enabled, source URL an
     "userAgent": "app",                // app (honest app UA first, browser UA on retry) | browser | appOnly
     "retryOn": [403, 429, 503], "retries": 1, "backoffMs": 800,
     "player": { "referer": true, "origin": true, "headers": {} },   // headers the video player sends
+    "network": {                       // optional
+      "secureDns": true,               // always use DNS-over-HTTPS for this site, even if ⋮ > Secure DNS is Off
+      "provider": "cloudflare",        // cloudflare | google; default = the app's setting (Cloudflare if that is Off)
+      "hosts": ["(^|\\.)cdn\\.example$"]  // extra hosts (video CDN) treated the same; the plugin's own hosts always are
+    },
     "block": {
       "hint": "Shown after DNS/SSL/timeout failures, e.g. 'blocked in your country'",
       "bodyMarkers": ["regex that means a block page"],
@@ -153,3 +158,12 @@ The store screen (**drawer → Plugin store**, or the cart icon on the Plugins s
 ## Rules for plugins
 
 Plugins may only read what a site serves publicly: listing pages, public trailers and previews, and public HLS streams. No logins, paywall or DRM bypass. Respect a site's own download flags.
+
+## Secure DNS (`request.network`)
+
+Since app 3.1 every request (pages, player, plugin downloads) resolves names with DNS-over-HTTPS, chosen in
+⋮ > Secure DNS (Cloudflare by default, Google, or Off). If the secure lookup fails the phone's DNS is used.
+A plugin for a site that internet providers commonly block by DNS can set `request.network.secureDns: true`:
+its hosts (and any `request.network.hosts`) then always use DoH, even when the setting is Off, with
+`provider` if given. Older apps (3.0) ignore the field. Downloads go through Android's DownloadManager, which
+uses the phone's DNS.
