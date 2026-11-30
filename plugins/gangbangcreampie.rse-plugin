@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "id": "gangbangcreampie",
+  "name": "Gangbang Creampie",
+  "version": "1.0.0",
+  "author": "snehashri6296",
+  "description": "Latest videos via the site's own public Algolia search (same platform as Pure Taboo / Devil's Film); trailers play and download.",
+  "hosts": [
+    "(^|\\.)gangbangcreampie\\.com$"
+  ],
+  "baseUrl": "https://www.gangbangcreampie.com",
+  "engine": "gamma",
+  "urls": {
+    "list": "https://www.gangbangcreampie.com/en/videos",
+    "details": "https://www.gangbangcreampie.com/en/video/{site}/{slug}/{id}",
+    "search": "https://www.gangbangcreampie.com/en/search?query={query}"
+  },
+  "request": {
+    "userAgent": "app",
+    "player": {
+      "referer": true,
+      "origin": true
+    }
+  },
+  "sourceName": {
+    "const": "Gangbang Creampie"
+  },
+  "algolia": {
+    "host": "{appIdLower}-dsn.algolia.net",
+    "keyRegex": "\"algolia\":\\{\"applicationID\":\"([A-Z0-9]+)\",\"apiKey\":\"([^\"]+)\"",
+    "filterRegex": "\"SceneGrid\":\\{\"defaultFilter\":\"([^\"]+)\"",
+    "siteRegex": "\"siteName\":\"([a-z0-9_]+)\"",
+    "siteFilter": "availableOnSite:{} AND upcoming:0",
+    "defaultFilter": "upcoming:0",
+    "latestIndex": "all_scenes_latest_desc",
+    "detailsIndex": "all_scenes",
+    "clipIdRegex": "/video/[^?#]*/(\\d+)(?:[/?#]|$)",
+    "linkTemplate": "{origin}/{lang}/video/{sitename}/{url_title}/{clip_id}",
+    "keyPrefix": "gamma:",
+    "imageBase": "https://images-fame.gammacdn.com/movies",
+    "pictureKeys": [
+      "638x360",
+      "960x544",
+      "406x296",
+      "1920x1080"
+    ],
+    "fields": {
+      "id": "clip_id",
+      "title": "title",
+      "date": "release_date",
+      "studio": "sitename_pretty",
+      "network": "network_name",
+      "duration": "length",
+      "performers": "actors",
+      "tags": "categories",
+      "pictures": "pictures",
+      "description": "description"
+    },
+    "streams": {
+      "array": "video_formats",
+      "url": "trailer_url",
+      "labelField": "format",
+      "map": "trailers",
+      "label": "Trailer {}"
+    },
+    "downloadMaxHeight": 1080
+  }
+}

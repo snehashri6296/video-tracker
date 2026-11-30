@@ -26,7 +26,7 @@ From 3.0 the app contains **no site-specific rules**. Each site is described by 
   - **Plugin store** in the side menu: lists the plugins in a public Google Drive folder and installs one with a tap.
   - **First launch:** the app offers *Install recommended plugins*.
 - **Default index:** [`plugins/index.json`](plugins/index.json) on the `v3-plugins` branch, `https://raw.githubusercontent.com/snehashri6296/video-tracker/v3-plugins/plugins/index.json`.
-- **Plugins in this repo:** the [`plugins/`](plugins) folder has Pornhub, xHamster, AnalVids, the Nubiles network, Double Pies, Pure Taboo and Devil's Film.
+- **Plugins in this repo:** the [`plugins/`](plugins) folder has Pornhub, xHamster, AnalVids, the Nubiles network, Double Pies, Pure Taboo, Devil's Film and Gangbang Creampie.
 - **Sources from 2.5:** these keep their data and show "Needs the X plugin" until that plugin is installed.
 - **Writing a plugin:** see [`docs/PLUGINS.md`](docs/PLUGINS.md) and [`docs/plugin.schema.json`](docs/plugin.schema.json). After editing a plugin, run `python3 tools/make_index.py`. `ParityTest` checks each plugin against saved pages in `app/src/test/resources`.
 

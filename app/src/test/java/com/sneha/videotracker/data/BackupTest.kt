@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
+import com.sneha.videotracker.core.TestPlugins
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -132,13 +133,13 @@ class PluginBackupTest {
         val b = pm("b")
         val bk = Backup(db(), NoLogos(), b)
         val sum = bk.import(bk.parse(bytes), ImportMode.REPLACE)
-        assertEquals(7, sum.pluginsRestored)
-        assertEquals(7, b.installed.size)
+        assertEquals(TestPlugins.all.size, sum.pluginsRestored)
+        assertEquals(TestPlugins.all.size, b.installed.size)
         assertFalse(b.installed("pornhub")!!.enabled)
         assertTrue(b.installed("xhamster")!!.enabled)
         assertEquals("https://example.test/xhamster.rse-plugin", b.installed("xhamster")!!.sourceUrl)
         assertTrue("https://example.test/index.json" in b.indexUrls)
-        assertTrue(sum.text().contains("Plugins: 7 restored"))
+        assertTrue(sum.text().contains("Plugins: ${TestPlugins.all.size} restored"))
     }
 
     @Test fun v25BackupStillImports() = runBlocking {

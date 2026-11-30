@@ -77,6 +77,6 @@ class ParityTest {
         val index = JSONObject(java.io.File(TestPlugins.dir, "index.json").readText())
         val ids = (0 until index.getJSONArray("plugins").length()).map { index.getJSONArray("plugins").getJSONObject(it).getString("id") }.toSet()
         assertEquals(TestPlugins.all.map { it.id }.toSet(), ids)
-        assertEquals(7, TestPlugins.all.size)
+        assertEquals(8, TestPlugins.all.size)
     }
 }

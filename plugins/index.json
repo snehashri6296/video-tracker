@@ -42,6 +42,19 @@
       "sha256": "723e531fd7a773810841881d5cf61931cc019bb0e8c08eb5dc5ffe937ef673e8"
     },
     {
+      "id": "gangbangcreampie",
+      "name": "Gangbang Creampie",
+      "version": "1.0.0",
+      "file": "gangbangcreampie.rse-plugin",
+      "hosts": [
+        "(^|\\.)gangbangcreampie\\.com$"
+      ],
+      "sites": "https://www.gangbangcreampie.com",
+      "engine": "gamma",
+      "description": "Latest videos via the site's own public Algolia search (same platform as Pure Taboo / Devil's Film); trailers play and download.",
+      "sha256": "2dca60b1a47ad702deafc444aa566f468d3bcecd754cd65cca5870ff14334df0"
+    },
+    {
       "id": "nubiles",
       "name": "Nubiles network",
       "version": "1.0.0",
