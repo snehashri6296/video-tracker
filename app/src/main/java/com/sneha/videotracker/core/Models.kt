@@ -16,6 +16,10 @@ data class FeedItem(
     val publishedAt: Long? = null,
     val performers: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
+    /** Studio / label that made the video, when the site says (e.g. analvids shows it on each video page). */
+    val studio: String? = null,
+    /** True when the site only gives the day, not the time (ordering then keeps the site's order within a day). */
+    val dateOnly: Boolean = false,
 )
 
 /** One page of a source. [next] is an opaque cursor for the following (older) page, or null when there is none. */
@@ -53,4 +57,5 @@ data class VideoDetails(
     /** A direct file (not HLS) that DownloadManager can save, or null. */
     val downloadUrl: String? = null,
     val youTubeId: String? = null,
+    val studio: String? = null,
 )

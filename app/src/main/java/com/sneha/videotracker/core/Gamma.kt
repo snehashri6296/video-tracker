@@ -84,6 +84,7 @@ object Gamma {
             thumbnail = item.thumbnail,
             publishedAt = item.publishedAt,
             siteName = h.optString("sitename_pretty").ifBlank { null } ?: h.optString("network_name").ifBlank { null },
+            studio = h.optString("sitename_pretty").ifBlank { null },
             performers = names(h.optJSONArray("actors")),
             tags = names(h.optJSONArray("categories")),
             durationSeconds = h.optLong("length").takeIf { it > 0 },
@@ -111,6 +112,7 @@ object Gamma {
             publishedAt = Dates.parse(h.optString("release_date")),
             performers = names(h.optJSONArray("actors")),
             tags = names(h.optJSONArray("categories")),
+            studio = h.optString("sitename_pretty").ifBlank { null },
         )
     }
 }

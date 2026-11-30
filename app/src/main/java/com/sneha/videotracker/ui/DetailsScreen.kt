@@ -70,8 +70,28 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     var playing by remember(d) { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
     val layout by vm.layout.collectAsStateWithLifecycle()
-    val player = remember(d) { if (d == null || d.streams.isEmpty()) null else buildPlayer(context) }
-    DisposableEffect(player) { onDispose { player?.release() } }
+    val player = remember(d) { if (d == null || d.streams.isEmpty()) null else buildPlayer(context, d.pageUrl) }
+    var playerError by remember(d) { mutableStateOf<String?>(null) }
+    DisposableEffect(player) {
+        // If a stream fails, try the next one; after the last, show why
+        val listener = object : androidx.media3.common.Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                val streams = d?.streams.orEmpty()
+                val msg = describePlaybackError(error, streams.getOrNull(streamIndex))
+                if (streamIndex + 1 < streams.size) {
+                    playerError = "Stream ${streamIndex + 1} failed ($msg), trying the next one…"
+                    streamIndex += 1
+                } else {
+                    playerError = "Couldn't play this video: $msg"
+                }
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == androidx.media3.common.Player.STATE_READY) playerError = null
+            }
+        }
+        player?.addListener(listener)
+        onDispose { player?.removeListener(listener); player?.release() }
+    }
     // "After playing 80%": check progress while the player is active
     LaunchedEffect(player, playing, layout.watchedMode) {
         val p = player ?: return@LaunchedEffect
@@ -145,7 +165,19 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
                 )
-                state.error?.let { Spacer(Modifier.height(8.dp)); Text("Couldn't load details: $it", color = MaterialTheme.colorScheme.error) }
+                (d?.studio ?: v?.video?.studio)?.let { st ->
+                    Text("Studio / site: $st", style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                }
+                state.error?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Couldn't load details: ${it.lineSequence().first()}", color = MaterialTheme.colorScheme.error)
+                    CopyErrorButton(it, d?.pageUrl ?: v?.video?.link ?: "")
+                }
+                playerError?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it.lineSequence().first(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    CopyErrorButton(it + "\nPage: " + (d?.pageUrl ?: "") + "\nStreams:\n" + d?.streams?.joinToString("\n") { s -> s.label + " " + s.url }, "player")
+                }
                 if (d != null && !state.loading && d.streams.isEmpty() && d.youTubeId == null) {
                     Spacer(Modifier.height(8.dp))
                     Text("No public video stream found on this page. Use Open page to watch it on the site.",
@@ -263,11 +295,35 @@ private fun openYouTube(context: Context, id: String) {
     }
 }
 
-/** ExoPlayer that can play http(s) (with our User-Agent), HLS, file:// and content:// (downloads). */
+/**
+ * ExoPlayer that can play http(s), HLS, file:// and content:// (downloads). Network requests go through the same
+ * OkHttp client (same User-Agent, same connection/IP) that loaded the page, with the page as Referer, because some
+ * sites' stream links only work for the IP and referrer that requested the page.
+ */
 @OptIn(UnstableApi::class)
-fun buildPlayer(context: Context): ExoPlayer {
-    val http = DefaultHttpDataSource.Factory().setUserAgent(SourceFetcher.APP_UA).setAllowCrossProtocolRedirects(true)
+fun buildPlayer(context: Context, pageUrl: String? = null): ExoPlayer {
+    val headers = buildMap {
+        pageUrl?.let { runCatching { java.net.URI(it) }.getOrNull() }?.let { u ->
+            put("Referer", "${u.scheme}://${u.host}/")
+            put("Origin", "${u.scheme}://${u.host}")
+        }
+    }
+    val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(SourceFetcher.sharedClient)
+        .setUserAgent(SourceFetcher.APP_UA)
+        .setDefaultRequestProperties(headers)
     return ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
         .build()
+}
+
+@OptIn(UnstableApi::class)
+private fun describePlaybackError(e: androidx.media3.common.PlaybackException, s: Stream?): String {
+    var cause: Throwable? = e.cause
+    var http: String? = null
+    while (cause != null) {
+        if (cause is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) { http = "HTTP ${cause.responseCode}"; break }
+        if (cause is java.net.UnknownHostException) { http = "can't look up the video server (blocked by your network?)"; break }
+        cause = cause.cause
+    }
+    return listOfNotNull(http, e.errorCodeName, s?.label).joinToString(" · ")
 }

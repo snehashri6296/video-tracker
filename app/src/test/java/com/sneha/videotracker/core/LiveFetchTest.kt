@@ -15,7 +15,9 @@ class LiveFetchTest {
         val r = fetcher.resolve(input)
         val items = fetcher.fetch(r.type, r.fetchUrl)
         println("LIVE $input -> ${r.type} ${r.fetchUrl} name='${r.name}' items=${items.size}")
-        items.take(2).forEach { println("   - ${it.title} | ${it.link} | thumb=${it.thumbnail} | ts=${it.publishedAt}") }
+        items.take(2).forEach { println("   - ${it.title} | ${it.link} | thumb=${it.thumbnail} | ts=${it.publishedAt} | studio=${it.studio}") }
+        val studios = items.mapNotNull { it.studio }
+        if (studios.isNotEmpty()) println("   studios on page 1 (${studios.size}/${items.size} videos): ${studios.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.joinToString { "${it.key} (${it.value})" }}")
         assertTrue("no items for $input", items.isNotEmpty())
     }
 
@@ -34,6 +36,7 @@ class LiveFetchTest {
             if (p1.next != null) {
                 val p2 = fetcher.fetchPage(r.type, r.fetchUrl, p1.next)
                 val overlap = p2.items.count { a -> p1.items.any { it.key == a.key } }
+                p2.items.mapNotNull { it.studio }.takeIf { it.isNotEmpty() }?.let { st -> println("   studios on page 2: ${st.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.joinToString { "${it.key} (${it.value})" }}") }
                 println("PAGE2 items=${p2.items.size} overlapWithPage1=$overlap next=${p2.next} first='${p2.items.firstOrNull()?.title}' ts=${p2.items.firstOrNull()?.publishedAt}")
                 assertTrue("page 2 empty for $url", p2.items.isNotEmpty())
             }
@@ -46,7 +49,7 @@ class LiveFetchTest {
         assumeTrue(!url.isNullOrBlank())
         url!!.split(" ").filter { it.isNotBlank() }.forEach { u ->
             val d = fetcher.details(u, "fallback")
-            println("DETAILS $u\n   title='${d.title}' site=${d.siteName} date=${d.publishedAt} dur=${d.durationSeconds}\n   people=${d.performers} tags=${d.tags.take(6)}\n   desc=${d.description?.take(120)}\n   thumb=${d.thumbnail}\n   streams=${d.streams.map { it.label + " " + it.url.take(90) }}\n   download=${d.downloadUrl?.take(100)}")
+            println("DETAILS $u\n   title='${d.title}' site=${d.siteName} studio=${d.studio} date=${d.publishedAt} dur=${d.durationSeconds}\n   people=${d.performers} tags=${d.tags.take(6)}\n   desc=${d.description?.take(120)}\n   thumb=${d.thumbnail}\n   streams=${d.streams.map { it.label + " " + it.url.take(90) }}\n   download=${d.downloadUrl?.take(100)}")
             assertTrue("no streams for $u", d.streams.isNotEmpty())
         }
     }

@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -35,6 +36,8 @@ fun SourcesScreen(vm: MainViewModel, onBack: () -> Unit, onAdd: () -> Unit, snac
     val sources by vm.sources.collectAsStateWithLifecycle()
     val networks by vm.networks.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf<SourceEntity?>(null) }
+    var studioFor by remember { mutableStateOf<SourceEntity?>(null) }
+    studioFor?.let { s -> StudioFilterDialog(vm, s, onDismiss = { studioFor = null }) }
     Scaffold(
         topBar = {
             TopAppBar(title = { Text("Sources") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") } })
@@ -54,8 +57,14 @@ fun SourcesScreen(vm: MainViewModel, onBack: () -> Unit, onAdd: () -> Unit, snac
                                 when (s.type) { "FEED" -> "Feed"; "GAMMA" -> "Site video search"; else -> "Page scan (no feed found)" },
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            s.lastError?.let { Text("Last refresh failed: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+                            s.lastError?.let { err ->
+                                Text("Last refresh failed: ${err.lineSequence().first()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                CopyErrorButton(err, s.name)
+                            }
                             NetworkPicker(networks, s.networkId, { vm.setSourceNetwork(s.id, it) })
+                            TextButton(onClick = { studioFor = s }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                Text(if (s.studioTerms.isEmpty()) "Studios / sites: all" else "Studios / sites: ${s.studioFilter}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                         IconButton(onClick = { confirmDelete = s }) { Icon(Icons.Filled.Delete, "Remove") }
                     }
@@ -198,4 +207,61 @@ private fun NetworkEditor(vm: MainViewModel, existing: NetworkEntity?, onDone: (
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
+}
+
+/** Copies the full error (with diagnostics) so it can be pasted into a chat. */
+@Composable
+fun CopyErrorButton(error: String, label: String) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    TextButton(onClick = {
+        clipboard.setText(androidx.compose.ui.text.AnnotatedString("Video Tracker ${com.sneha.videotracker.BuildConfig.VERSION_NAME} – $label\n$error"))
+        android.widget.Toast.makeText(context, "Error details copied", android.widget.Toast.LENGTH_SHORT).show()
+    }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Copy error details") }
+}
+
+/** Pick which studios a source keeps: tap studios found in its videos, or type names (comma-separated, partial names match). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StudioFilterDialog(vm: MainViewModel, source: SourceEntity, onDismiss: () -> Unit) {
+    val seen by remember(source.id) { vm.studiosFor(source.id) }.collectAsStateWithLifecycle(emptyList())
+    var text by remember(source.id) { mutableStateOf(source.studioFilter.orEmpty()) }
+    val terms = com.sneha.videotracker.data.studioTerms(text)
+    fun toggle(name: String) {
+        val list = text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        text = (if (list.any { it.equals(name, true) }) list.filterNot { it.equals(name, true) } else list + name).joinToString(", ")
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Studios / sites for ${source.name}") },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                Text("Only videos from these studios or sub-sites are shown for this source. Leave empty to show all.", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Studio names, comma-separated") }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(12.dp))
+                if (seen.isEmpty()) Text("No studios found yet. Refresh or load older videos to discover them.", style = MaterialTheme.typography.bodySmall)
+                else {
+                    Text("Found in this source (latest pages)", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        seen.forEach { st ->
+                            FilterChip(
+                                selected = terms.any { it in st.studio.lowercase() },
+                                onClick = { toggle(st.studio) },
+                                label = { Text("${st.studio} (${st.count})", maxLines = 1) },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.setStudioFilter(source.id, text); onDismiss() }) { Text("Save") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { vm.setStudioFilter(source.id, null); onDismiss() }) { Text("Show all") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }

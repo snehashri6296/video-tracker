@@ -46,5 +46,25 @@ class MigrationTest {
         val v3 = dao.observeVideos().first().single().video
         assertTrue(v3.watchLater && v3.isWatched && v3.isFavorite)
         assertEquals("https://site.test/page/2", dao.allSources().single().nextCursor)
+        // v4 columns: studio per video, studio filter per source
+        assertNull(v3.studio)
+        dao.setStudio(1, "k1", "ActorFabxxx")
+        assertEquals(listOf(StudioCount("ActorFabxxx", 1)), dao.observeStudios(1).first())
+        dao.setStudioFilter(1, "actorfab, Other")
+        val v4 = dao.observeVideos().first().single()
+        assertEquals("actorfab, Other", v4.studioFilter)
+        assertTrue(v4.passesStudioFilter)
+        dao.setStudioFilter(1, "Nope")
+        assertFalse(dao.observeVideos().first().single().passesStudioFilter)
+        assertTrue(v4.video.isFavorite)
+        dao.setStudioIfMissing(1, "k1", "Other.com")
+        assertEquals("ActorFabxxx", dao.observeVideos().first().single().video.studio)
+    }
+
+    @Test fun studioMatching() {
+        assertTrue(studioMatches(null, emptyList()))
+        assertFalse(studioMatches(null, studioTerms("x")))
+        assertTrue(studioMatches("Private Black", studioTerms(" private ,Other")))
+        assertFalse(studioMatches("Legal Porno", studioTerms("private")))
     }
 }

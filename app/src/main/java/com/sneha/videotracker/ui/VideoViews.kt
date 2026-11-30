@@ -146,6 +146,15 @@ private fun OverlayButton(icon: androidx.compose.ui.graphics.vector.ImageVector,
 
 private fun whenText(v: VideoWithSource): String {
     val t = v.video.publishedAt ?: v.video.firstSeenAt
+    // Day-only dates (stored as local midnight): show the day, not "7 hours ago"
+    if (v.video.publishedAt != null && isLocalMidnight(t)) {
+        val days = ((startOfToday() - t) / 86_400_000L).toInt()
+        return when {
+            days <= 0 -> "Today"
+            days == 1 -> "Yesterday"
+            else -> java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(t))
+        }
+    }
     return (if (v.video.publishedAt != null) "" else "Found ") +
         DateUtils.getRelativeTimeSpanString(t, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
 }
@@ -163,7 +172,7 @@ private fun RowCard(v: VideoWithSource, compact: Boolean, size: CardSize, onClic
                     maxLines = if (compact) 1 else 3, overflow = TextOverflow.Ellipsis)
                 if (!compact) Spacer(Modifier.height(4.dp))
                 Text(
-                    if (compact) "${v.networkName ?: v.sourceName} · ${whenText(v)}" else v.networkName?.let { "$it · ${v.sourceName}" } ?: v.sourceName,
+                    (v.video.studio?.let { "$it · " } ?: "") + if (compact) "${v.networkName ?: v.sourceName} · ${whenText(v)}" else v.networkName?.let { "$it · ${v.sourceName}" } ?: v.sourceName,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (!compact) Text(whenText(v), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -189,9 +198,18 @@ private fun GridCard(v: VideoWithSource, size: CardSize, onClick: () -> Unit, on
             Column(Modifier.padding(8.dp)) {
                 Text(v.video.title, style = if (size == CardSize.SMALL) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(v.networkName ?: v.sourceName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(v.video.studio ?: v.networkName ?: v.sourceName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (size != CardSize.SMALL) Text(whenText(v), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
+
+private fun isLocalMidnight(t: Long): Boolean {
+    val c = java.util.Calendar.getInstance().apply { timeInMillis = t }
+    return c.get(java.util.Calendar.HOUR_OF_DAY) == 0 && c.get(java.util.Calendar.MINUTE) == 0 && c.get(java.util.Calendar.SECOND) == 0 && c.get(java.util.Calendar.MILLISECOND) == 0
+}
+
+private fun startOfToday(): Long = java.util.Calendar.getInstance().apply {
+    set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+}.timeInMillis

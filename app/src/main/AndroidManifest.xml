@@ -24,6 +24,26 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- Open .rse backups from file managers. Android matches extensions only for some apps/paths, so this is best effort. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.rse" />
+                <data android:pathPattern=".*\\..*\\.rse" />
+                <data android:pathPattern=".*\\..*\\..*\\.rse" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/x-rse" />
+                <data android:mimeType="application/vnd.videotracker.backup" />
+            </intent-filter>
         </activity>
     </application>
     <queries>

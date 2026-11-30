@@ -38,10 +38,11 @@ data class SearchFilters(
     val favoritesOnly: Boolean = false,
     val unwatchedOnly: Boolean = false,
     val newOnly: Boolean = false,
+    val studio: String? = null,
     val sort: SortOrder = SortOrder.NEWEST,
 ) {
     /** Number of active filters (search text and sort not counted). */
-    val count get() = listOf(networkId != null, sourceId != null, datePreset != DatePreset.ANY, favoritesOnly, unwatchedOnly, newOnly).count { it }
+    val count get() = listOf(networkId != null, sourceId != null, datePreset != DatePreset.ANY, favoritesOnly, unwatchedOnly, newOnly, studio != null).count { it }
 
     fun matches(v: VideoWithSource, now: Long): Boolean {
         val e = v.video
@@ -50,6 +51,7 @@ data class SearchFilters(
         if (favoritesOnly && !e.isFavorite) return false
         if (unwatchedOnly && e.isWatched) return false
         if (newOnly && !e.isNew) return false
+        if (studio != null && !e.studio.equals(studio, ignoreCase = true)) return false
         val t = e.publishedAt ?: e.firstSeenAt
         when (datePreset) {
             DatePreset.ANY -> {}
@@ -58,7 +60,7 @@ data class SearchFilters(
         }
         val q = query.trim().lowercase()
         if (q.isNotEmpty()) {
-            val hay = listOfNotNull(e.title, e.performers, e.tags, v.sourceName, v.networkName).joinToString(" ").lowercase()
+            val hay = listOfNotNull(e.title, e.performers, e.tags, e.studio, v.sourceName, v.networkName).joinToString(" ").lowercase()
             if (!q.split(Regex("\\s+")).all { it in hay }) return false
         }
         return true
@@ -127,7 +129,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             when (val s = f.section) {
-                Section.All -> listOf(VideoGroup(null, null, all.pick()))
+                // A source's studio filter applies to its feed; Favourites and Watch later keep what you saved
+                Section.All -> listOf(VideoGroup(null, null, all.filter { it.passesStudioFilter }.pick()))
                 Section.WatchLater -> listOf(VideoGroup(null, null, all.filter { it.video.watchLater }.pick()))
                 Section.Favorites -> {
                     val logos = nets.associate { it.id to it.logoUrl }
@@ -137,9 +140,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 is Section.Network ->
                     if (f.tab == 1) listOf(VideoGroup(null, null, all.filter { it.networkId == s.id && it.video.isFavorite }.pick()))
-                    else listOf(VideoGroup(null, null, all.filter { it.networkId == s.id }.pick()))
+                    else listOf(VideoGroup(null, null, all.filter { it.networkId == s.id && it.passesStudioFilter }.pick()))
             }
         }.flowOn(Dispatchers.Default).state(emptyList())
+
+    /** Every studio seen in the app (for the search filter), most videos first. */
+    val allStudios: StateFlow<List<String>> = repo.videos.map { l ->
+        l.mapNotNull { it.video.studio }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
+    }.flowOn(Dispatchers.Default).state(emptyList())
+
+    fun studiosFor(sourceId: Long) = repo.studios(sourceId)
+    fun setStudioFilter(sourceId: Long, filter: String?) = viewModelScope.launch { repo.setStudioFilter(sourceId, filter) }
 
     val watchLaterCount = repo.videos.map { l -> l.count { it.video.watchLater } }.state(0)
 
@@ -154,18 +165,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     val canLoadMore = loadMoreScope.map { it.isNotEmpty() }.state(false)
     val loadingMore = MutableStateFlow(false)
+    val loadMoreNote = MutableStateFlow<String?>(null)
 
     fun loadMore() {
         if (loadingMore.value) return
         viewModelScope.launch {
             loadingMore.value = true
             try {
-                val n = repo.loadMore(loadMoreScope.first().map { it.id })
-                messages.tryEmit(if (n == 0) "No older videos found" else "Loaded $n older video${if (n == 1) "" else "s"}")
+                val scope = loadMoreScope.first()
+                val n = repo.loadMore(scope.map { it.id }) { loadMoreNote.value = it }
+                val filtered = scope.any { it.studioTerms.isNotEmpty() }
+                messages.tryEmit(when {
+                    n > 0 -> "Loaded $n older video${if (n == 1) "" else "s"}"
+                    filtered -> "No matching studios in the next ${Repository.MAX_PAGES_PER_TAP} pages, tap again to keep looking"
+                    else -> "No older videos found"
+                })
             } catch (e: Exception) {
                 messages.tryEmit("Couldn't load more: ${e.message}")
             } finally {
                 loadingMore.value = false
+                loadMoreNote.value = null
             }
         }
     }
@@ -233,7 +252,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val addError = MutableStateFlow<String?>(null)
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
-    fun go(s: Section) { section.value = s; selectedSource.value = null; networkTab.value = 0 }
+    fun go(s: Section) { section.value = s; selectedSource.value = null; networkTab.value = 0; search.value = search.value.copy(studio = null) }
+
+    /** Opens a network showing only one of its sub-sites (studio/site/channel named on its videos). */
+    fun goSubSite(networkId: Long, site: String) { go(Section.Network(networkId)); search.value = search.value.copy(studio = site) }
+
+    /** Per network: its sub-sites (from the videos' site/studio) with video counts, most videos first. */
+    val networkSubSites: StateFlow<Map<Long, List<Pair<String, Int>>>> = repo.videos.map { l ->
+        l.filter { it.networkId != null && it.video.studio != null && it.passesStudioFilter }
+            .groupBy { it.networkId!! }
+            .mapValues { (_, v) -> v.groupingBy { it.video.studio!! }.eachCount().entries.sortedByDescending { it.value }.map { it.key to it.value } }
+    }.flowOn(Dispatchers.Default).state(emptyMap())
 
     /** Video currently shown in details, used by the player to mark it watched. */
     fun markOpenWatched() { openVideo.value?.let { if (!it.video.isWatched) setWatched(it.video, true) } }
@@ -255,17 +284,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun addSource(url: String, networkId: Long?, onDone: () -> Unit) {
+    fun addSource(url: String, networkId: Long?, onDone: () -> Unit, studioFilter: String? = null) {
         if (url.isBlank() || adding.value) return
         viewModelScope.launch {
             adding.value = true
             addError.value = null
             try {
-                val name = repo.addSource(url, networkId)
+                val name = repo.addSource(url, networkId, studioFilter)
                 messages.tryEmit("Now tracking $name")
                 onDone()
             } catch (e: Exception) {
-                addError.value = e.message ?: "Couldn't add that link"
+                addError.value = Repository.errorText(e)
             } finally {
                 adding.value = false
             }
@@ -334,6 +363,73 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Copies a picked gallery image into app storage and returns its file:// URI. */
+    // ---- Backup (.rse) ----
+    private val backup by lazy {
+        val app = getApplication<Application>()
+        Backup(repo.dao, object : LogoStore {
+            override fun read(url: String): ByteArray? = runCatching {
+                app.contentResolver.openInputStream(Uri.parse(url))?.use { it.readBytes() }
+            }.getOrNull()
+            override fun write(bytes: ByteArray, ext: String): String? = runCatching {
+                val dir = File(app.filesDir, "logos").apply { mkdirs() }
+                val out = File(dir, "logo_${System.nanoTime()}.${ext.filter { it.isLetterOrDigit() }.ifBlank { "jpg" }}")
+                out.writeBytes(bytes)
+                Uri.fromFile(out).toString()
+            }.getOrNull()
+        })
+    }
+    val backupBusy = MutableStateFlow(false)
+    /** A checked backup waiting for the user to pick Merge or Replace. */
+    val pendingImport = MutableStateFlow<Backup.Parsed?>(null)
+    val importSummary = MutableStateFlow<String?>(null)
+
+    fun backupFileName() = Backup.fileName()
+
+    fun exportBackup(uri: Uri) = viewModelScope.launch {
+        backupBusy.value = true
+        try {
+            val bytes = withContext(Dispatchers.IO) { backup.export(layout.value, com.sneha.videotracker.BuildConfig.VERSION_NAME) }
+            withContext(Dispatchers.IO) {
+                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
+            }
+            val s = repo.dao.allSources().size
+            messages.tryEmit("Backup saved: $s source${if (s == 1) "" else "s"}, ${repo.dao.allVideos().size} videos (${bytes.size / 1024} KB)")
+        } catch (e: Exception) {
+            messages.tryEmit("Couldn't save the backup: ${e.message}")
+        } finally { backupBusy.value = false }
+    }
+
+    fun readBackup(uri: Uri) = viewModelScope.launch {
+        backupBusy.value = true
+        try {
+            val bytes = withContext(Dispatchers.IO) {
+                getApplication<Application>().contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+            }
+            pendingImport.value = withContext(Dispatchers.Default) { backup.parse(bytes) }
+        } catch (e: BackupException) {
+            messages.tryEmit(e.message ?: "Not a backup file")
+        } catch (e: Exception) {
+            messages.tryEmit("Couldn't open the file: ${e.message}")
+        } finally { backupBusy.value = false }
+    }
+
+    fun runImport(mode: ImportMode) {
+        val p = pendingImport.value ?: return
+        pendingImport.value = null
+        viewModelScope.launch {
+            backupBusy.value = true
+            try {
+                val s = withContext(Dispatchers.IO) { backup.import(p, mode) }
+                // Settings come back with a full restore; a merge keeps the phone's current layout
+                if (mode == ImportMode.REPLACE) p.settings?.let { prefs.setLayout(it) }
+                selectedSource.value = null
+                importSummary.value = s.copy(settingsRestored = mode == ImportMode.REPLACE && p.settings != null).text()
+            } catch (e: Exception) {
+                messages.tryEmit("Import failed: ${e.message}")
+            } finally { backupBusy.value = false }
+        }
+    }
+
     suspend fun importLogo(uri: Uri): String? = withContext(Dispatchers.IO) {
         val app = getApplication<Application>()
         runCatching {

@@ -101,6 +101,7 @@ object HtmlScanner {
                 thumbnail = thumb,
                 publishedAt = card?.let { cardDate(it) },
                 performers = cardPeople(card),
+                studio = cardSite(card),
             )
         }
     }
@@ -151,6 +152,11 @@ object HtmlScanner {
         return (e.selectFirst(".date, [class*=date], time")?.text() ?: dateText.find(e.text())?.value)
             ?.let { Dates.parse(dateText.find(it)?.value ?: it) }
     }
+
+    /** The network sub-site a card names, e.g. Nubiles' "CumSwappingSis" link under each video. */
+    private fun cardSite(card: Element?): String? =
+        card?.selectFirst("a.site-link, .site-link, .site-name, .sitename, [class*=site-name] a, [class*=sitename] a")
+            ?.text()?.trim()?.takeIf { it.length in 2..60 }
 
     private fun cardPeople(card: Element?): List<String> =
         card?.select("a.model, .models a, [class*=performer] a, [class*=actor] a, a[href*=/model/], a[href*=/pornstar/]")

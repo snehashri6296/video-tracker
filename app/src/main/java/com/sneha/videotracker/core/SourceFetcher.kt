@@ -6,11 +6,12 @@ import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
-class SourceException(message: String) : Exception(message)
+/** [message] is a short, user-facing reason; [details] has everything useful for diagnosing (copyable in the UI). */
+class SourceException(message: String, val details: String = message) : Exception(message)
 
 /** All network work: turning a pasted URL into a source, and fetching its current videos. Pure JVM. */
 class SourceFetcher(
-    private val client: OkHttpClient = defaultClient(),
+    private val client: OkHttpClient = sharedClient,
 ) {
     private data class Page(val url: String, val body: String, val contentType: String?)
 
@@ -28,19 +29,51 @@ class SourceFetcher(
                 // Skip the EU cookie-consent interstitial on YouTube pages
                 .header("Cookie", "CONSENT=YES+1; SOCS=CAI" + (Sites.cookiesFor(url)?.let { "; $it" } ?: ""))
                 .build()
-            client.newCall(req).execute().use { resp ->
+            executeWithRetry(req, url, ua).use { resp ->
                 if (resp.isSuccessful) {
-                    val body = resp.body?.string() ?: throw SourceException("Empty response")
-                    return Page(resp.request.url.toString(), body, resp.header("Content-Type"))
+                    val body = resp.body?.string() ?: throw SourceException("Empty response from ${hostOf(url)}")
+                    val finalUrl = resp.request.url.toString()
+                    blockPageReason(body, url, finalUrl)?.let { reason ->
+                        throw SourceException(reason, "$reason\nRequested: $url\nLanded on: $finalUrl\nHTTP ${resp.code}, ${body.length} chars\nPage title: ${pageTitle(body)}\nUser-Agent: $ua")
+                    }
+                    return Page(finalUrl, body, resp.header("Content-Type"))
                 }
                 lastCode = resp.code
-                if (resp.code !in RETRY_CODES) throw SourceException("HTTP ${resp.code} from ${hostOf(url)}")
+                if (resp.code !in RETRY_CODES) throw SourceException(
+                    "HTTP ${resp.code} ${resp.message} from ${hostOf(url)}",
+                    "HTTP ${resp.code} ${resp.message}\nRequested: $url\nLanded on: ${resp.request.url}\nUser-Agent: $ua\nServer: ${resp.header("Server")}",
+                )
             }
         }
         throw SourceException(
             if (lastCode == 429) "${hostOf(url)} is rate-limiting or blocking the app (HTTP 429). Try again in a few minutes."
             else "HTTP $lastCode from ${hostOf(url)}"
         )
+    }
+
+    /** Runs the request, retrying once on a network error, and turns network failures into readable reasons. */
+    private fun executeWithRetry(req: Request, url: String, ua: String): okhttp3.Response {
+        var last: IOException? = null
+        repeat(2) { attempt ->
+            try {
+                return client.newCall(req).execute()
+            } catch (e: IOException) {
+                last = e
+                if (attempt == 0) Thread.sleep(800)
+            }
+        }
+        val e = last!!
+        val host = hostOf(url)
+        val blockedHint = if (Sites.isPornhub(url)) " Pornhub is blocked in India by government order, so Indian internet providers usually stop it." else ""
+        val reason = when (e) {
+            is java.net.UnknownHostException -> "Couldn't look up $host (DNS failed). Your internet provider may be blocking this site.$blockedHint"
+            is javax.net.ssl.SSLException -> "Secure connection to $host failed. Your network may be blocking or intercepting it.$blockedHint"
+            is java.net.SocketTimeoutException -> "$host didn't answer (timed out). The site may be blocked on your network or down.$blockedHint"
+            is java.net.ConnectException -> "Connection to $host was refused. The site may be blocked on your network.$blockedHint"
+            else -> if (e.message?.contains("reset", true) == true) "Connection to $host was reset. Your network may be blocking this site.$blockedHint"
+            else "Couldn't reach $host: ${e.message}"
+        }
+        throw SourceException(reason, "$reason\n${e.javaClass.name}: ${e.message}\nRequested: $url\nUser-Agent: $ua")
     }
 
     fun resolve(input: String): ResolvedSource {
@@ -51,6 +84,9 @@ class SourceFetcher(
             if (FeedParser.looksLikeFeed(page.body, page.contentType)) {
                 val feed = FeedParser.parse(page.body, page.url)
                 return ResolvedSource(SourceType.FEED, page.url, feed.title ?: hostOf(page.url))
+            }
+            if (Sites.isPornhub(page.url) || Sites.isXHamster(page.url)) {
+                if (Sites.listing(page.body, page.url).isNullOrEmpty()) throw emptyListing(page)
             }
             Sites.listing(page.body, page.url)?.takeIf { it.isNotEmpty() }?.let {
                 val t = Sites.sourceName(page.body, page.url) ?: org.jsoup.Jsoup.parse(page.body).title().split(" - ", " | ").first().trim()
@@ -92,7 +128,32 @@ class SourceFetcher(
      * Fetches one page. [cursor] null = the newest page; otherwise the value returned as [FetchResult.next]
      * (a URL for scraped galleries, a page number for Gamma sites). Feeds (RSS, YouTube) have no paging.
      */
-    fun fetchPage(type: SourceType, fetchUrl: String, cursor: String?): FetchResult = try {
+    fun fetchPage(type: SourceType, fetchUrl: String, cursor: String?, knownStudio: (String) -> String? = { null }): FetchResult =
+        fetchPageRaw(type, fetchUrl, cursor).let { r ->
+            if (type == SourceType.SCRAPE && Sites.needsStudioLookup(fetchUrl)) r.copy(items = withStudios(r.items, knownStudio)) else r
+        }
+
+    /**
+     * Fills in each item's studio from its video page, for sites whose listing doesn't show it.
+     * Videos whose studio we already know are skipped, so only new videos cost a request.
+     */
+    private fun withStudios(items: List<FeedItem>, knownStudio: (String) -> String?): List<FeedItem> {
+        val todo = items.filter { it.studio == null && knownStudio(it.key) == null }
+        val found = java.util.concurrent.ConcurrentHashMap<String, String>()
+        if (todo.isNotEmpty()) {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+            try {
+                todo.map { item ->
+                    pool.submit {
+                        runCatching { get(item.link) }.getOrNull()?.let { p -> Sites.studioFromPage(p.body, p.url) }?.let { found[item.key] = it }
+                    }
+                }.forEach { runCatching { it.get(30, java.util.concurrent.TimeUnit.SECONDS) } }
+            } finally { pool.shutdownNow() }
+        }
+        return items.map { it.copy(studio = it.studio ?: knownStudio(it.key) ?: found[it.key]) }
+    }
+
+    private fun fetchPageRaw(type: SourceType, fetchUrl: String, cursor: String?): FetchResult = try {
         when (type) {
             SourceType.FEED -> {
                 val page = get(fetchUrl)
@@ -103,7 +164,9 @@ class SourceFetcher(
                 // Some galleries' "next" on the last page points back to the first page; treat that as the end
                 val next = HtmlScanner.nextPageUrl(page.body, page.url)
                     ?.takeIf { n -> listOfNotNull(fetchUrl, cursor, page.url).none { samePage(it, n) } }
-                FetchResult(HtmlScanner.scrapeVideos(page.body, page.url), next)
+                val items = HtmlScanner.scrapeVideos(page.body, page.url)
+                if (items.isEmpty() && (Sites.isPornhub(page.url) || Sites.isXHamster(page.url))) throw emptyListing(page)
+                FetchResult(items, next)
             }
             SourceType.GAMMA -> {
                 val page = get(fetchUrl)
@@ -129,13 +192,39 @@ class SourceFetcher(
                 }
             }
             val d = Sites.enrich(DetailsExtractor.extract(page.body, page.url), page.body, page.url)
-            return d.copy(pageUrl = link, title = d.title.ifBlank { fallbackTitle })
+            return d.copy(pageUrl = link, title = d.title.ifBlank { fallbackTitle }, studio = d.studio ?: Sites.studioFromPage(page.body, page.url))
         } catch (e: IOException) {
             throw SourceException("Couldn't reach ${hostOf(link)}: ${e.message}")
         }
     }
 
+    private fun emptyListing(page: Page): SourceException {
+        val title = pageTitle(page.body)
+        val reason = when {
+            Regex("(?i)age verification|verify your age|confirm your age").containsMatchIn(title + page.body.take(20000)) && !page.body.contains("data-video-vkey") ->
+                "${hostOf(page.url)} is asking for age verification in your region, which the app can't do"
+            else -> "${hostOf(page.url)} loaded but showed no videos (page: \"$title\")"
+        }
+        return SourceException(reason, "$reason\nLanded on: ${page.url}\n${page.body.length} chars, content-type ${page.contentType}\nPage title: $title\nStart of page: ${page.body.take(300).replace(Regex("\\s+"), " ")}")
+    }
+
     companion object {
+        /** One client for pages and the player, so both use the same connection (and IP) for IP-bound stream links. */
+        val sharedClient: OkHttpClient by lazy { defaultClient() }
+
+        fun pageTitle(html: String) = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.groupValues?.get(1)?.trim()?.take(120).orEmpty()
+
+        /** Indian ISPs answer blocked sites with their own notice page; recognise the usual wording. */
+        fun blockPageReason(body: String, requested: String, finalUrl: String): String? {
+            val head = body.take(15000)
+            val markers = Regex("(?i)blocked as per|department of telecommunications|\\bDoT\\b.*(order|instruction)|ministry of electronics|court order|has been blocked|blocked by (the )?(government|order)|URL has been blocked")
+            val root = hostOf(requested).split('.').takeLast(2).joinToString(".")
+            val landedElsewhere = !hostOf(finalUrl).endsWith(root)
+            return if (markers.containsMatchIn(head) && (body.length < 60000 || landedElsewhere))
+                "Blocked by your internet provider (government block page instead of ${hostOf(requested)})"
+            else null
+        }
+
         /** "Taboo Porn Videos | Puretaboo" -> "Puretaboo" style clean-up for page titles used as names. */
         fun cleanSiteName(name: String): String = name.split(" | ", " - ").last().trim().ifBlank { name }
 
@@ -161,6 +250,6 @@ class SourceFetcher(
             return if (t.startsWith("http://") || t.startsWith("https://")) t else "https://$t"
         }
 
-        internal fun hostOf(url: String) = runCatching { URI(url).host?.removePrefix("www.") }.getOrNull() ?: url
+        fun hostOf(url: String) = runCatching { URI(url).host?.removePrefix("www.") }.getOrNull() ?: url
     }
 }

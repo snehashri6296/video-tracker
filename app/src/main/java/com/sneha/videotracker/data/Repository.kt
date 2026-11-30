@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 
 data class RefreshResult(val newVideos: Int, val failedSources: List<String>)
 
-class Repository(private val dao: TrackerDao, private val fetcher: SourceFetcher = SourceFetcher()) {
+class Repository(internal val dao: TrackerDao, private val fetcher: SourceFetcher = SourceFetcher()) {
 
     val sources = dao.observeSources()
     val videos = dao.observeVideos()
@@ -28,6 +28,8 @@ class Repository(private val dao: TrackerDao, private val fetcher: SourceFetcher
     suspend fun saveDetails(sourceId: Long, key: String, d: com.sneha.videotracker.core.VideoDetails) {
         savePeopleAndTags(sourceId, key, d.performers, d.tags)
         d.publishedAt?.let { dao.setPublishedIfMissing(sourceId, key, it) }
+        // The listing's name wins (it groups the sub-sites); the details page only fills in a missing one
+        d.studio?.let { dao.setStudioIfMissing(sourceId, key, it) }
     }
 
     suspend fun savePeopleAndTags(sourceId: Long, key: String, people: List<String>, tags: List<String>) =
@@ -37,27 +39,44 @@ class Repository(private val dao: TrackerDao, private val fetcher: SourceFetcher
     suspend fun addDownload(d: DownloadEntity) = dao.insertDownload(d)
     suspend fun deleteDownload(id: Long) = dao.deleteDownload(id)
 
+    fun studios(sourceId: Long) = dao.observeStudios(sourceId)
+    suspend fun setStudioFilter(sourceId: Long, filter: String?) = dao.setStudioFilter(sourceId, filter?.trim()?.ifBlank { null })
+
+    private suspend fun knownStudios(sourceId: Long): (String) -> String? {
+        val m = dao.knownStudios(sourceId).associate { it.videoKey to it.studio }
+        return { m[it] }
+    }
+
     /**
-     * Loads the next older page for each given source that has one. Returns how many videos were added.
-     * Sources whose next page isn't known yet get it from a fresh first-page fetch.
+     * Loads older pages for each given source that has one. Returns how many videos were added that pass the
+     * source's studio filter. A filter can leave a page with nothing to show, so up to [MAX_PAGES_PER_TAP] pages
+     * are fetched per source until something shows up or the site has no more pages. [progress] gets a short note.
      */
-    suspend fun loadMore(sourceIds: Collection<Long>): Int = withContext(Dispatchers.IO) {
+    suspend fun loadMore(sourceIds: Collection<Long>, progress: (String) -> Unit = {}): Int = withContext(Dispatchers.IO) {
         var added = 0
         for (s in dao.allSources().filter { it.id in sourceIds }) {
             val type = SourceType.valueOf(s.type)
             if (type == SourceType.FEED) continue
-            val cursor = s.nextCursor
+            val terms = s.studioTerms
+            var cursor = s.nextCursor
                 ?: (runCatching { fetcher.fetchPage(type, s.fetchUrl, null) }.getOrNull() ?: continue).next ?: END
-            if (cursor == END) { dao.setCursor(s.id, END); continue }
-            val page = runCatching { fetcher.fetchPage(type, s.fetchUrl, cursor) }.getOrNull() ?: continue
-            val now = System.currentTimeMillis()
-            // Undated items from older pages go below everything we already have
-            var fallback = (dao.oldestSortTime(s.id) ?: now) - 1
-            val ids = dao.insertVideos(page.items.map { item ->
-                item.toEntity(s.id, now, isNew = false).let { e -> if (item.publishedAt == null) e.copy(sortTime = fallback--) else e }
-            })
-            added += ids.count { it != -1L }
-            dao.setCursor(s.id, page.next ?: END)
+            var shown = 0
+            var pages = 0
+            while (cursor != END && shown == 0 && pages < MAX_PAGES_PER_TAP) {
+                pages++
+                progress("${s.name}: loading older page $pages of up to $MAX_PAGES_PER_TAP…")
+                val known = knownStudios(s.id)
+                val page = runCatching { fetcher.fetchPage(type, s.fetchUrl, cursor, known) }.getOrNull() ?: break
+                val now = System.currentTimeMillis()
+                // Undated items from older pages go below everything we already have
+                val times = olderSortTimes(page.items, dao.oldestSortTime(s.id) ?: now)
+                val ids = dao.insertVideos(page.items.mapIndexed { i, item -> item.toEntity(s.id, now, isNew = false, sortTime = times[i]) })
+                page.items.zip(ids).filter { it.second == -1L }.forEach { (item, _) -> item.studio?.let { dao.setStudio(s.id, item.key, it) } }
+                shown += page.items.zip(ids).count { (item, id) -> id != -1L && studioMatches(item.studio, terms) }
+                cursor = page.next ?: END
+                dao.setCursor(s.id, cursor)
+            }
+            added += shown
         }
         added
     }
@@ -73,7 +92,7 @@ class Repository(private val dao: TrackerDao, private val fetcher: SourceFetcher
     suspend fun networkThumbnails(id: Long) = dao.networkThumbnails(id)
 
     /** Resolves and saves a pasted URL, then loads its current videos (not marked NEW). Returns its name. */
-    suspend fun addSource(input: String, networkId: Long? = null): String = withContext(Dispatchers.IO) {
+    suspend fun addSource(input: String, networkId: Long? = null, studioFilter: String? = null): String = withContext(Dispatchers.IO) {
         val resolved = fetcher.resolve(input)
         dao.sourceByFetchUrl(resolved.fetchUrl)?.let { throw SourceException("Already tracking \"${it.name}\"") }
         val now = System.currentTimeMillis()
@@ -81,8 +100,18 @@ class Repository(private val dao: TrackerDao, private val fetcher: SourceFetcher
             SourceEntity(inputUrl = input.trim(), fetchUrl = resolved.fetchUrl, type = resolved.type.name,
                 name = resolved.name, addedAt = now, lastRefreshedAt = now, networkId = networkId)
         )
+        if (studioFilter != null) dao.setStudioFilter(id, studioFilter.trim().ifBlank { null })
         val first = runCatching { fetcher.fetchPage(resolved.type, resolved.fetchUrl, null) }.getOrNull()
-        dao.insertVideos(first?.items.orEmpty().mapIndexed { i, it -> it.toEntity(id, now - i, isNew = false) })
+        // A network-wide page (several sub-sites, e.g. Nubiles or Devil's Film): put it in a network of its own,
+        // so the left menu lists its sub-sites under it
+        if (networkId == null && first != null && first.items.mapNotNull { it.studio }.distinct().size >= 2) {
+            val nid = dao.allNetworks().firstOrNull { it.name.equals(resolved.name, true) }?.id
+                ?: dao.insertNetwork(NetworkEntity(name = resolved.name, logoUrl = first.items.firstNotNullOfOrNull { it.thumbnail }))
+            dao.setSourceNetwork(id, nid)
+        }
+        val items = first?.items.orEmpty()
+        val times = topSortTimes(items, now)
+        dao.insertVideos(items.mapIndexed { i, it -> it.toEntity(id, now, isNew = false, sortTime = times[i]) })
         dao.setCursor(id, first?.next ?: if (resolved.type == SourceType.FEED) END else null)
         resolved.name
     }
@@ -97,7 +126,7 @@ class Repository(private val dao: TrackerDao, private val fetcher: SourceFetcher
             sources.map { s ->
                 async {
                     gate.withPermit {
-                        s to runCatching { fetcher.fetchPage(SourceType.valueOf(s.type), s.fetchUrl, null) }
+                        s to runCatching { fetcher.fetchPage(SourceType.valueOf(s.type), s.fetchUrl, null, knownStudios(s.id)) }
                     }
                 }
             }.awaitAll()
@@ -111,27 +140,79 @@ class Repository(private val dao: TrackerDao, private val fetcher: SourceFetcher
                 val items = page.items
                 // First time we see this source's paging (e.g. sources added before v2.1): remember page 2
                 // now - i keeps the site's order for undated items
-                val ids = dao.insertVideos(items.mapIndexed { i, it -> it.toEntity(s.id, now - i, isNew = true) })
-                newCount += ids.count { it != -1L }
+                val times = topSortTimes(items, now)
+                val ids = dao.insertVideos(items.mapIndexed { i, it -> it.toEntity(s.id, now, isNew = true, sortTime = times[i]) })
+                val terms = s.studioTerms
+                newCount += items.zip(ids).count { (item, id) -> id != -1L && studioMatches(item.studio, terms) }
                 items.zip(ids).filter { it.second == -1L }.forEach { (item, _) ->
                     dao.updateVideoMeta(s.id, item.key, item.title, item.thumbnail)
+                    item.studio?.let { dao.setStudio(s.id, item.key, it) }
+                    item.publishedAt?.let { dao.setPublishedIfMissing(s.id, item.key, it) }
                     if (item.performers.isNotEmpty() || item.tags.isNotEmpty()) savePeopleAndTags(s.id, item.key, item.performers, item.tags)
                 }
                 dao.updateSource(s.copy(lastRefreshedAt = now, lastError = null, nextCursor = if (s.nextCursor == null) page.next ?: END else s.nextCursor))
             }.onFailure { e ->
-                failed += s.name
-                dao.updateSource(s.copy(lastError = e.message ?: e.javaClass.simpleName))
+                failed += "${s.name} (${e.message ?: e.javaClass.simpleName})"
+                dao.updateSource(s.copy(lastError = errorText(e)))
             }
         }
         RefreshResult(newCount, failed)
     }
 
-    private fun FeedItem.toEntity(sourceId: Long, now: Long, isNew: Boolean) = VideoEntity(
+    private fun FeedItem.toEntity(sourceId: Long, now: Long, isNew: Boolean, sortTime: Long = publishedAt ?: now) = VideoEntity(
         sourceId = sourceId, videoKey = key, title = title, link = link, thumbnail = thumbnail,
-        publishedAt = publishedAt, firstSeenAt = now, sortTime = publishedAt ?: now, isNew = isNew,
+        publishedAt = publishedAt, firstSeenAt = now, sortTime = sortTime, isNew = isNew,
         performers = performers.takeIf { it.isNotEmpty() }?.joinToString(", "),
         tags = tags.takeIf { it.isNotEmpty() }?.joinToString(", "),
+        studio = studio,
     )
 
-    companion object { const val END = "END" }
+    companion object {
+        private const val DAY = 86_400_000L
+
+        /** Dates parsed from a bare day ("Nov 27, 2026") land on local midnight. */
+        fun isLocalMidnight(t: Long): Boolean {
+            val c = java.util.Calendar.getInstance().apply { timeInMillis = t }
+            return c.get(java.util.Calendar.HOUR_OF_DAY) == 0 && c.get(java.util.Calendar.MINUTE) == 0 &&
+                c.get(java.util.Calendar.SECOND) == 0 && c.get(java.util.Calendar.MILLISECOND) == 0
+        }
+
+        /**
+         * Sort keys for the newest page (newest first). Exact dates are used as is. Sites that only give a day
+         * (e.g. "2026-11-30") list many videos per day, so those keep the site's own order within the day:
+         * end of that day (or now, for today) minus their position. Undated items: now minus position.
+         */
+        fun topSortTimes(items: List<FeedItem>, now: Long): List<Long> = items.mapIndexed { i, it ->
+            val p = it.publishedAt
+            when {
+                p == null -> now - i
+                it.dateOnly || isLocalMidnight(p) -> minOf(p + DAY - 1, now) - i
+                else -> p
+            }
+        }
+
+        /** Sort keys for an older page: always below what we already have for the same day, in the site's order. */
+        fun olderSortTimes(items: List<FeedItem>, oldestSoFar: Long): List<Long> {
+            var running = oldestSoFar
+            return items.map {
+                val p = it.publishedAt
+                val t = when {
+                    p == null -> running - 1
+                    it.dateOnly || isLocalMidnight(p) -> minOf(p + DAY - 1, running - 1)
+                    else -> p
+                }
+                if (p == null || it.dateOnly || isLocalMidnight(p)) running = t
+                t
+            }
+        }
+
+        const val END = "END"
+        const val MAX_PAGES_PER_TAP = 5
+        /** First line: short reason shown in the UI. The rest: details for "Copy error details". */
+        fun errorText(e: Throwable): String {
+            val short = e.message ?: e.javaClass.simpleName
+            val details = (e as? SourceException)?.details ?: e.toString()
+            return if (details == short) short else "$short\n$details"
+        }
+    }
 }

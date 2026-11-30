@@ -1,6 +1,9 @@
 package com.sneha.videotracker.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.window.Dialog
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -38,6 +41,7 @@ fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: 
         if (sharedUrl != null) { addPrefill = sharedUrl; showAdd = true; onSharedUrlConsumed() }
     }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    BackupDialogs(vm)
     val openAdd = { addPrefill = ""; showAdd = true }
 
     when {
@@ -62,6 +66,9 @@ private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () 
     val sources by vm.sources.collectAsStateWithLifecycle()
     val watchLaterCount by vm.watchLaterCount.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
+    val subSites by vm.networkSubSites.collectAsStateWithLifecycle()
+    val search by vm.search.collectAsStateWithLifecycle()
+    var expanded by rememberSaveable { mutableStateOf(setOf<Long>()) }
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     BackHandler(enabled = !drawer.isOpen && section != Section.All) { vm.go(Section.All) }
 
@@ -92,13 +99,32 @@ private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () 
                     }
                     networks.forEach { n ->
                         val favCount = favorites.count { it.networkId == n.id }
+                        val sites = subSites[n.id].orEmpty()
+                        val open = n.id in expanded
+                        val inNet = (section as? Section.Network)?.id == n.id
                         NavigationDrawerItem(
                             icon = { Logo(n.logoUrl, n.name, 28.dp) },
                             label = { Text(n.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            badge = { Text("${sources.count { it.networkId == n.id }} src" + if (favCount > 0) " · ♥$favCount" else "") },
-                            selected = (section as? Section.Network)?.id == n.id,
+                            badge = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${sources.count { it.networkId == n.id }} src" + if (favCount > 0) " · ♥$favCount" else "")
+                                    if (sites.size > 1) IconButton(onClick = { expanded = if (open) expanded - n.id else expanded + n.id }, modifier = Modifier.size(32.dp)) {
+                                        Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Hide sites" else "Show sites")
+                                    }
+                                }
+                            },
+                            selected = inNet && search.studio == null,
                             onClick = { pick(Section.Network(n.id)) },
                         )
+                        if (open && sites.size > 1) sites.forEach { (site, count) ->
+                            NavigationDrawerItem(
+                                label = { Text(site, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) },
+                                badge = { Text("$count") },
+                                selected = inNet && search.studio == site,
+                                onClick = { vm.goSubSite(n.id, site); scope.launch { drawer.close() } },
+                                modifier = Modifier.padding(start = 40.dp).height(44.dp),
+                            )
+                        }
                     }
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     NavigationDrawerItem(icon = { Icon(Icons.Filled.Edit, null) }, label = { Text("Manage networks") },
@@ -126,6 +152,7 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
     val search by vm.search.collectAsStateWithLifecycle()
     val canLoadMore by vm.canLoadMore.collectAsStateWithLifecycle()
     val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val loadMoreNote by vm.loadMoreNote.collectAsStateWithLifecycle()
     var searching by rememberSaveable { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
@@ -214,7 +241,10 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
                     onWatchLater = { vm.toggleWatchLater(it.video) },
                     footer = if (!canLoadMore) null else ({
                         Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                            if (loadingMore) CircularProgressIndicator()
+                            if (loadingMore) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator()
+                                loadMoreNote?.let { Spacer(Modifier.height(6.dp)); Text(it, style = MaterialTheme.typography.bodySmall) }
+                            }
                             else OutlinedButton(onClick = vm::loadMore) { Text("Load older videos") }
                         }
                     }),
@@ -269,6 +299,14 @@ private fun FilterSheet(vm: MainViewModel, onDismiss: () -> Unit) {
                     networks.forEach { n -> FilterChip(selected = f.networkId == n.id, onClick = { set(f.copy(networkId = n.id, sourceId = null)) }, label = { Text(n.name) }) }
                 }
             }
+            val studios by vm.allStudios.collectAsStateWithLifecycle()
+            if (studios.isNotEmpty()) {
+                Label("Studio / site")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = f.studio == null, onClick = { set(f.copy(studio = null)) }, label = { Text("Any") })
+                    studios.take(40).forEach { st -> FilterChip(selected = f.studio == st, onClick = { set(f.copy(studio = st)) }, label = { Text(st, maxLines = 1) }) }
+                }
+            }
             Label("Source")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = f.sourceId == null, onClick = { set(f.copy(sourceId = null)) }, label = { Text("Any") })
@@ -299,9 +337,20 @@ private fun FilterSheet(vm: MainViewModel, onDismiss: () -> Unit) {
 private fun LayoutMenu(vm: MainViewModel) {
     val layout by vm.layout.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) vm.exportBackup(uri)
+    }
+    // .rse is our own extension, so accept any file and check its contents
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.readBackup(uri) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "Layout options") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Text("Backup", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            DropdownMenuItem(text = { Text("Export backup (.rse)") }, leadingIcon = { Icon(AppIcons.Download, null) },
+                onClick = { open = false; exporter.launch(vm.backupFileName()) })
+            DropdownMenuItem(text = { Text("Import backup") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) },
+                onClick = { open = false; importer.launch(arrayOf("*/*")) })
+            HorizontalDivider()
             Text("Layout", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             LayoutMode.entries.forEach { m ->
                 DropdownMenuItem(
@@ -362,6 +411,7 @@ private fun AddSourceDialog(vm: MainViewModel, prefill: String, onDismiss: () ->
     val networks by vm.networks.collectAsStateWithLifecycle()
     val section by vm.section.collectAsStateWithLifecycle()
     var networkId by remember { mutableStateOf((section as? Section.Network)?.id) }
+    var studios by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = { if (!adding) onDismiss() },
         title = { Text("Add a source") },
@@ -375,11 +425,70 @@ private fun AddSourceDialog(vm: MainViewModel, prefill: String, onDismiss: () ->
                     isError = error != null, modifier = Modifier.fillMaxWidth(),
                 )
                 if (networks.isNotEmpty()) NetworkPicker(networks, networkId, { networkId = it }, "Add to network")
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = studios, onValueChange = { studios = it }, singleLine = true, enabled = !adding,
+                    label = { Text("Only these studios / sites (optional)") },
+                    placeholder = { Text("e.g. Studio A, Studio B") },
+                    supportingText = { Text("Leave empty for all. You can pick from the studios found later in Sources.") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 if (adding) { Spacer(Modifier.height(12.dp)); LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                error?.let { Spacer(Modifier.height(8.dp)); Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                error?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it.lineSequence().first(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    CopyErrorButton(it, url)
+                }
             }
         },
-        confirmButton = { TextButton(enabled = !adding && url.isNotBlank(), onClick = { vm.addSource(url, networkId, onDismiss) }) { Text("Add") } },
+        confirmButton = { TextButton(enabled = !adding && url.isNotBlank(), onClick = { vm.addSource(url, networkId, onDismiss, studios) }) { Text("Add") } },
         dismissButton = { TextButton(enabled = !adding, onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Merge / Replace choice for a picked backup, the busy indicator, and the summary afterwards. */
+@Composable
+private fun BackupDialogs(vm: MainViewModel) {
+    val pending by vm.pendingImport.collectAsStateWithLifecycle()
+    val summary by vm.importSummary.collectAsStateWithLifecycle()
+    val busy by vm.backupBusy.collectAsStateWithLifecycle()
+    var confirmReplace by remember { mutableStateOf(false) }
+    pending?.let { p ->
+        val date = p.exportedAt?.let { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(it)) }
+        if (confirmReplace) AlertDialog(
+            onDismissRequest = { confirmReplace = false },
+            title = { Text("Replace everything?") },
+            text = { Text("All your current sources, networks, videos, favourites and watch later will be deleted and replaced by the backup. Downloaded files are kept.") },
+            confirmButton = { TextButton(onClick = { confirmReplace = false; vm.runImport(com.sneha.videotracker.data.ImportMode.REPLACE) }) { Text("Replace all") } },
+            dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("Cancel") } },
+        ) else AlertDialog(
+            onDismissRequest = { vm.pendingImport.value = null },
+            title = { Text("Import backup") },
+            text = {
+                Text((date?.let { "Backup from $it\n" } ?: "") + "${p.networks} networks, ${p.sources} sources, ${p.videos} videos.\n\n" +
+                    "Merge adds what's missing and keeps both sets of favourites / watch later / watched marks.\n" +
+                    "Replace all deletes your current data first and restores the backup's layout settings too.")
+            },
+            confirmButton = { TextButton(onClick = { vm.runImport(com.sneha.videotracker.data.ImportMode.MERGE) }) { Text("Merge") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { confirmReplace = true }) { Text("Replace all") }
+                    TextButton(onClick = { vm.pendingImport.value = null }) { Text("Cancel") }
+                }
+            },
+        )
+    }
+    summary?.let { s ->
+        AlertDialog(
+            onDismissRequest = { vm.importSummary.value = null },
+            title = { Text("Import finished") },
+            text = { Text(s) },
+            confirmButton = { TextButton(onClick = { vm.importSummary.value = null }) { Text("OK") } },
+        )
+    }
+    if (busy) Dialog(onDismissRequest = {}) {
+        Card { Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(); Spacer(Modifier.width(16.dp)); Text("Working on the backup…")
+        } }
+    }
 }

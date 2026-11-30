@@ -29,7 +29,18 @@ data class SourceEntity(
     val networkId: Long? = null,
     /** Cursor for the next older page ("load more"); null = not known yet, "END" = no more pages. */
     val nextCursor: String? = null,
-)
+    /** Studio names (comma-separated) to keep for this source; null/blank = every studio. Matched case-insensitively, "contains". */
+    val studioFilter: String? = null,
+) {
+    val studioTerms: List<String> get() = studioTerms(studioFilter)
+}
+
+fun studioTerms(filter: String?): List<String> =
+    filter.orEmpty().split(',', '\n', ';').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+
+/** True when [studio] matches one of [terms] (or there are no terms). Unknown studio never matches a filter. */
+fun studioMatches(studio: String?, terms: List<String>): Boolean =
+    terms.isEmpty() || (studio != null && studio.lowercase().let { s -> terms.any { it in s } })
 
 @Entity(tableName = "downloads")
 data class DownloadEntity(
@@ -66,16 +77,25 @@ data class VideoEntity(
     /** Comma-separated, from the listing or the details page; used by search. */
     val performers: String? = null,
     val tags: String? = null,
+    val studio: String? = null,
 )
+
+data class KeyStudio(val videoKey: String, val studio: String)
+
+data class StudioCount(val studio: String, val count: Int)
 
 data class VideoWithSource(
     @Embedded val video: VideoEntity,
     val sourceName: String,
     val networkId: Long?,
     val networkName: String?,
-)
+    val studioFilter: String? = null,
+) {
+    /** Whether the source's studio filter lets this video through. */
+    val passesStudioFilter: Boolean get() = studioMatches(video.studio, studioTerms(studioFilter))
+}
 
-private const val VIDEO_SELECT = """SELECT v.*, s.name AS sourceName, s.networkId AS networkId, n.name AS networkName
+private const val VIDEO_SELECT = """SELECT v.*, s.name AS sourceName, s.networkId AS networkId, n.name AS networkName, s.studioFilter AS studioFilter
     FROM videos v JOIN sources s ON s.id = v.sourceId LEFT JOIN networks n ON n.id = s.networkId"""
 
 @Dao
@@ -123,6 +143,21 @@ interface TrackerDao {
     @Query("UPDATE videos SET publishedAt = :t, sortTime = :t WHERE sourceId = :sourceId AND videoKey = :key AND publishedAt IS NULL")
     suspend fun setPublishedIfMissing(sourceId: Long, key: String, t: Long)
 
+    @Query("UPDATE videos SET studio = :studio WHERE sourceId = :sourceId AND videoKey = :key")
+    suspend fun setStudio(sourceId: Long, key: String, studio: String)
+
+    @Query("UPDATE videos SET studio = :studio WHERE sourceId = :sourceId AND videoKey = :key AND studio IS NULL")
+    suspend fun setStudioIfMissing(sourceId: Long, key: String, studio: String)
+
+    @Query("SELECT videoKey, studio FROM videos WHERE sourceId = :sourceId AND studio IS NOT NULL")
+    suspend fun knownStudios(sourceId: Long): List<KeyStudio>
+
+    @Query("SELECT studio, COUNT(*) AS count FROM videos WHERE sourceId = :sourceId AND studio IS NOT NULL GROUP BY studio ORDER BY count DESC, studio COLLATE NOCASE")
+    fun observeStudios(sourceId: Long): Flow<List<StudioCount>>
+
+    @Query("UPDATE sources SET studioFilter = :filter WHERE id = :sourceId")
+    suspend fun setStudioFilter(sourceId: Long, filter: String?)
+
     @Query("SELECT MIN(sortTime) FROM videos WHERE sourceId = :sourceId")
     suspend fun oldestSortTime(sourceId: Long): Long?
 
@@ -162,6 +197,29 @@ interface TrackerDao {
     @Insert
     suspend fun insertNetwork(n: NetworkEntity): Long
 
+    @Query("SELECT * FROM networks")
+    suspend fun allNetworks(): List<NetworkEntity>
+
+    // ---- Backup ----
+    @Query("SELECT * FROM videos")
+    suspend fun allVideos(): List<VideoEntity>
+
+    @Query("DELETE FROM videos")
+    suspend fun deleteAllVideos()
+
+    @Query("DELETE FROM sources")
+    suspend fun deleteAllSources()
+
+    @Query("DELETE FROM networks")
+    suspend fun deleteAllNetworks()
+
+    /** Merge-import: keep the union of the flags and fill in what we didn't know. */
+    @Query("""UPDATE videos SET isFavorite = (isFavorite OR :fav), isWatched = (isWatched OR :watched), watchLater = (watchLater OR :later),
+        isNew = (isNew OR :isNew), studio = COALESCE(studio, :studio), performers = COALESCE(performers, :performers), tags = COALESCE(tags, :tags),
+        publishedAt = COALESCE(publishedAt, :publishedAt) WHERE sourceId = :sourceId AND videoKey = :key""")
+    suspend fun mergeVideoFlags(sourceId: Long, key: String, fav: Boolean, watched: Boolean, later: Boolean, isNew: Boolean,
+                                studio: String?, performers: String?, tags: String?, publishedAt: Long?)
+
     @Update
     suspend fun updateNetwork(n: NetworkEntity)
 
@@ -172,7 +230,7 @@ interface TrackerDao {
     suspend fun deleteNetworkRow(id: Long)
 }
 
-@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class, DownloadEntity::class], version = 3, exportSchema = false)
+@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class, DownloadEntity::class], version = 4, exportSchema = false)
 abstract class TrackerDb : RoomDatabase() {
     abstract fun dao(): TrackerDao
 
@@ -198,7 +256,19 @@ abstract class TrackerDb : RoomDatabase() {
             }
         }
 
+        /** v3 -> v4: studio per video and per-source studio filter. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `studio` TEXT")
+                db.execSQL("ALTER TABLE `sources` ADD COLUMN `studioFilter` TEXT")
+                // AnalVids pages read by the old generic scanner had no dates/studios and other keys; drop those cached
+                // rows (not favourites or watch later) so the next refresh re-adds them with real dates and studios.
+                db.execSQL("DELETE FROM videos WHERE sourceId IN (SELECT id FROM sources WHERE fetchUrl LIKE '%analvids.com%') AND videoKey NOT LIKE 'av:%' AND isFavorite = 0 AND watchLater = 0")
+                db.execSQL("UPDATE sources SET nextCursor = NULL WHERE fetchUrl LIKE '%analvids.com%'")
+            }
+        }
+
         fun create(context: Context) =
-            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
     }
 }

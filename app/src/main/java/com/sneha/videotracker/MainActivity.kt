@@ -42,6 +42,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleShare(intent: Intent?) {
+        // Tapping a .rse backup in a file manager opens the import (Merge / Replace)
+        if (intent?.action == Intent.ACTION_VIEW && intent.data != null) { vm.readBackup(intent.data!!); return }
         if (intent?.action == Intent.ACTION_SEND) {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let { sharedUrl = Regex("""https?://\S+""").find(it)?.value ?: it }
         }
