@@ -13,10 +13,8 @@ android {
         applicationId = "com.sneha.videotracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "3.2"
-        // yt-dlp ships native Python/FFmpeg per ABI; phones only (keeps the APK about half the size)
-        ndk { abiFilters += ((project.findProperty("abi") as String?)?.split(",") ?: listOf("arm64-v8a", "armeabi-v7a")) }  // -Pabi=arm64-v8a for a 64-bit-only APK
+        versionCode = 12
+        versionName = "3.3"
     }
     buildTypes {
         release { isMinifyEnabled = false }
@@ -30,8 +28,6 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        // youtubedl-android runs its bundled binaries from the extracted native lib folder
-        jniLibs.useLegacyPackaging = true
     }
 }
 
@@ -45,7 +41,6 @@ tasks.withType<Test> {
     systemProperty("capture", System.getProperty("capture") ?: "false")
     systemProperty("store", System.getProperty("store") ?: "")
     systemProperty("index", System.getProperty("index") ?: "")
-    systemProperty("ytdlpDir", System.getProperty("ytdlpDir") ?: "")
     systemProperty("pluginsDir", rootProject.file("plugins").absolutePath)
     systemProperty("goldenDir", rootProject.file("app/src/test/resources/golden").absolutePath)
     testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
@@ -66,8 +61,6 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.okhttp)
     implementation(libs.okhttp.doh)
-    implementation(libs.youtubedl.library)
-    implementation(libs.youtubedl.ffmpeg)
     implementation(libs.jsoup)
     implementation(libs.coil.compose)
     implementation(libs.media3.exoplayer)

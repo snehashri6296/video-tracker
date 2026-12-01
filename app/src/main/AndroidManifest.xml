@@ -4,7 +4,6 @@
     <application
         android:name=".VideoTrackerApp"
         android:allowBackup="true"
-        android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -48,6 +47,8 @@
         </activity>
     </application>
     <queries>
+        <!-- Save video hands links to YTDLnis -->
+        <package android:name="com.deniscerri.ytdl" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
