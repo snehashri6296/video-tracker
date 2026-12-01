@@ -361,12 +361,10 @@ private fun LayoutMenu(vm: MainViewModel) {
             HorizontalDivider()
             val dlOn by vm.downloadsEnabled.collectAsStateWithLifecycle()
             Text("Downloads", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-            DropdownMenuItem(text = { Text("Only licence-checked downloads") }, leadingIcon = { RadioButton(selected = dlOn, onClick = null) },
+            DropdownMenuItem(text = { Text("On") }, leadingIcon = { RadioButton(selected = dlOn, onClick = null) },
                 onClick = { vm.setDownloadsEnabled(true) })
             DropdownMenuItem(text = { Text("Off") }, leadingIcon = { RadioButton(selected = !dlOn, onClick = null) },
                 onClick = { vm.setDownloadsEnabled(false) })
-            DropdownMenuItem(text = { Text("Update yt-dlp") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) },
-                onClick = { open = false; vm.updateYtdlp() })
             HorizontalDivider()
             val dns by vm.secureDns.collectAsStateWithLifecycle()
             Text("Secure DNS", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
