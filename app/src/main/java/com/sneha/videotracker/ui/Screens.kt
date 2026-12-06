@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.ui.window.Dialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sneha.videotracker.data.CardSize
 import com.sneha.videotracker.data.LayoutMode
 import com.sneha.videotracker.data.NetworkEntity
+import com.sneha.videotracker.data.SourceEntity
 import com.sneha.videotracker.data.WatchedMode
 import androidx.compose.ui.focus.focusRequester
 import kotlinx.coroutines.launch
@@ -74,7 +77,7 @@ private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () 
     val search by vm.search.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf(setOf<Long>()) }
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
-    BackHandler(enabled = !drawer.isOpen && section != Section.All) { vm.go(Section.All) }
+    BackHandler(enabled = !drawer.isOpen && section != Section.Home) { vm.go(Section.Home) }
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -83,7 +86,9 @@ private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () 
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
                     Text("Video Tracker", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(16.dp))
                     fun pick(s: Section) { vm.go(s); scope.launch { drawer.close() } }
-                    NavigationDrawerItem(icon = { Icon(Icons.Filled.Home, null) }, label = { Text("All videos") },
+                    NavigationDrawerItem(icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Home") },
+                        selected = section == Section.Home, onClick = { pick(Section.Home) })
+                    NavigationDrawerItem(icon = { Icon(Icons.Filled.List, null) }, label = { Text("All videos") },
                         selected = section == Section.All, onClick = { pick(Section.All) })
                     NavigationDrawerItem(icon = { Icon(Icons.Filled.Favorite, null) }, label = { Text("Favourites") },
                         badge = { if (favorites.isNotEmpty()) Text("${favorites.size}") },
@@ -110,8 +115,10 @@ private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () 
                             icon = { Logo(n.logoUrl, n.name, 28.dp) },
                             label = { Text(n.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             badge = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${sources.count { it.networkId == n.id }} src" + if (favCount > 0) " · ♥$favCount" else "")
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("${sources.count { it.networkId == n.id }}")
+                                    Icon(AppIcons.Link, contentDescription = "Sources", modifier = Modifier.size(14.dp))
+                                    if (favCount > 0) Text(" · ♥$favCount")
                                     if (sites.size > 1) IconButton(onClick = { expanded = if (open) expanded - n.id else expanded + n.id }, modifier = Modifier.size(32.dp)) {
                                         Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Hide sites" else "Show sites")
                                     }
@@ -190,22 +197,24 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (network != null) { Logo(network.logoUrl, network.name, 30.dp); Spacer(Modifier.width(10.dp)) }
-                        Text(when (section) { Section.All -> "Video Tracker"; Section.Favorites -> "Favourites"; Section.WatchLater -> "Watch later"; is Section.Network -> network?.name ?: "Network" },
+                        Text(when (section) { Section.Home -> "Networks"; Section.All -> "All videos"; Section.Favorites -> "Favourites"; Section.WatchLater -> "Watch later"; is Section.Network -> network?.name ?: "Network" },
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
                 actions = {
-                    IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search") }
-                    IconButton(onClick = vm::refresh) { Icon(Icons.Filled.Refresh, "Refresh") }
-                    LayoutMenu(vm)
+                    if (section != Section.Home) IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search") }
+                    IconButton(onClick = { vm.refresh() }) { Icon(Icons.Filled.Refresh, "Refresh") }
+                    if (section != Section.Home) LayoutMenu(vm)
                 },
             )
         },
-        floatingActionButton = { if (section == Section.All || section is Section.Network) FloatingActionButton(onClick = onAdd) { Icon(Icons.Filled.Add, "Add source") } },
+        floatingActionButton = { if (section == Section.Home || section == Section.All || section is Section.Network) FloatingActionButton(onClick = onAdd) { Icon(Icons.Filled.Add, "Add source") } },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
         if (showFilters) FilterSheet(vm, onDismiss = { showFilters = false })
-        Column(Modifier.padding(pad).fillMaxSize()) {
+        if (section == Section.Home) {
+            HomeNetworksList(vm, networks, sources, refreshing, Modifier.padding(pad))
+        } else Column(Modifier.padding(pad).fillMaxSize()) {
             if (section is Section.Network) {
                 TabRow(selectedTabIndex = tab) {
                     Tab(selected = tab == 0, onClick = { vm.networkTab.value = 0 }, text = { Text("Videos") })
@@ -232,7 +241,7 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
                     }
                 }
             }
-            PullToRefreshBox(isRefreshing = refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
+            PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
                 VideoCollection(
                     groups = groups,
                     layout = layout,
@@ -257,6 +266,42 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
                         }
                     }),
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeNetworksList(vm: MainViewModel, networks: List<NetworkEntity>, sources: List<SourceEntity>, refreshing: Boolean, modifier: Modifier = Modifier) {
+    PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+            if (networks.isEmpty()) {
+                item {
+                    Text(
+                        if (sources.isEmpty()) "Tap + to add a YouTube channel, RSS feed or website. Sources can be grouped into networks."
+                        else "No networks yet. Open Manage networks in the menu to group your sources, or see All videos for everything in one list.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+            items(networks, key = { it.id }) { n ->
+                val count = sources.count { it.networkId == n.id }
+                ListItem(
+                    headlineContent = { Text(n.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(AppIcons.Link, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Text(if (count == 1) "1 source" else "$count sources")
+                        }
+                    },
+                    leadingContent = { Logo(n.logoUrl, n.name, 48.dp) },
+                    trailingContent = { Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null) },
+                    modifier = Modifier.fillMaxWidth().clickable { vm.go(Section.Network(n.id)) },
+                )
+                HorizontalDivider()
             }
         }
     }
