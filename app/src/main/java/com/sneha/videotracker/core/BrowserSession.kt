@@ -109,6 +109,9 @@ object BrowserSession {
         entries.clear(); pages.clear(); persist()
     }
 
+    /** Drops the brief in-memory copy of pages loaded in the browser screen. Cookies are left alone. */
+    fun clearPages() { pages.clear() }
+
     fun clearCookiesFor(url: String) { entries.remove(rootOfUrl(url)); persist() }
 
     fun putPage(urls: Collection<String>, html: String) {

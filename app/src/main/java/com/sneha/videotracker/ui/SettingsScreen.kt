@@ -30,7 +30,11 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSources: () -> Unit,
     val dlOn by vm.downloadsEnabled.collectAsStateWithLifecycle()
     val folder by vm.storeFolder.collectAsStateWithLifecycle()
     val apiKey by vm.driveApiKey.collectAsStateWithLifecycle()
+    val storagePrefs by vm.storagePrefs.collectAsStateWithLifecycle()
+    val storage by vm.storage.collectAsStateWithLifecycle()
     var confirmCookies by remember { mutableStateOf(false) }
+    var confirmClean by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { vm.refreshStorage() }
 
     @Composable fun Group(title: String) = Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp))
@@ -99,6 +103,44 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSources: () -> Unit,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
             HorizontalDivider(Modifier.padding(top = 12.dp))
+            Group("Storage")
+            Text("The app keeps a row for every video it has seen, plus thumbnails and a short-lived browser cache. Favourites, Watch later and downloads are never removed automatically.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            val sizes = storage
+            if (sizes == null) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text("Measuring…")
+                }
+            } else {
+                val fmt = com.sneha.videotracker.data.AppStorage::formatSize
+                listOf(
+                    Triple("Database", sizes.database, "${sizes.videos} video${if (sizes.videos == 1) "" else "s"}"),
+                    Triple("Thumbnails", sizes.thumbnails, "Up to ${fmt(com.sneha.videotracker.data.AppStorage.THUMBNAIL_CACHE_BYTES)}"),
+                    Triple("Page cache", sizes.httpCache, "Up to ${fmt(com.sneha.videotracker.data.AppStorage.HTTP_CACHE_BYTES)}"),
+                    Triple("Browser cache", sizes.browserCache, ""),
+                    Triple("Other", sizes.other, "Plugins, logos, cookies"),
+                ).forEach { (label, bytes, extra) ->
+                    ListItem(headlineContent = { Text(label) }, trailingContent = { Text(fmt(bytes)) },
+                        supportingContent = if (extra.isNotEmpty()) {{ Text(extra) }} else null)
+                }
+                ListItem(headlineContent = { Text("Total") }, trailingContent = { Text(fmt(sizes.total), style = MaterialTheme.typography.titleSmall) })
+            }
+            Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { vm.clearThumbnails() }) { Text("Clear thumbnails") }
+                TextButton(onClick = { vm.clearBrowserCache() }) { Text("Clear browser cache") }
+            }
+            TextButton(onClick = { confirmClean = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clean old videos now") }
+            Label("Keep videos for")
+            listOf(14 to "14 days", 30 to "30 days", 60 to "60 days", 90 to "90 days", 180 to "6 months", 365 to "1 year", 0 to "No age limit").forEach { (d, l) ->
+                Radio(l, storagePrefs.pruneDays == d) { vm.setStoragePrefs(storagePrefs.copy(pruneDays = d)) }
+            }
+            Label("At most per source")
+            listOf(100, 250, 500, 1000, 2000, 0).forEach { n ->
+                Radio(if (n == 0) "No cap" else "$n videos", storagePrefs.maxPerSource == n) { vm.setStoragePrefs(storagePrefs.copy(maxPerSource = n)) }
+            }
+
+            HorizontalDivider(Modifier.padding(top = 12.dp))
             Group("About")
             ListItem(headlineContent = { Text("Video Tracker ${BuildConfig.VERSION_NAME}") }, supportingContent = { Text("Free software, GPL-3.0") })
         }
@@ -109,5 +151,17 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSources: () -> Unit,
         text = { Text("Sites that needed the browser will ask for it again on the next refresh.") },
         confirmButton = { TextButton(onClick = { confirmCookies = false; vm.clearSiteCookies() }) { Text("Clear") } },
         dismissButton = { TextButton(onClick = { confirmCookies = false }) { Text("Cancel") } },
+    )
+    if (confirmClean) AlertDialog(
+        onDismissRequest = { confirmClean = false },
+        title = { Text("Clean old videos?") },
+        text = {
+            val p = storagePrefs
+            val age = if (p.pruneDays <= 0) "any age" else "older than ${p.pruneDays} days"
+            val cap = if (p.maxPerSource <= 0) "no per-source cap" else "beyond ${p.maxPerSource} per source"
+            Text("Removes videos that are $age, or $cap. Favourites, Watch later and downloads are kept.")
+        },
+        confirmButton = { TextButton(onClick = { confirmClean = false; vm.cleanOldVideos() }) { Text("Clean") } },
+        dismissButton = { TextButton(onClick = { confirmClean = false }) { Text("Cancel") } },
     )
 }

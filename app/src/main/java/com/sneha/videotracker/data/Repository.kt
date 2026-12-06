@@ -15,11 +15,18 @@ import kotlinx.coroutines.withContext
 /** [browser] = sources (id, url) that need the visible browser screen. */
 data class RefreshResult(val newVideos: Int, val failedSources: List<String>, val browser: List<Pair<Long, String>> = emptyList())
 
+data class PruneResult(val deleted: Int, val vacuumed: Boolean)
+
 class Repository(
     internal val dao: TrackerDao,
     private val fetcher: SourceFetcher = SourceFetcher(),
     /** Told about each refresh of a plugin-backed source (error null = worked), for the Plugins screen's "last error". */
     private val pluginResult: (url: String, error: String?) -> Unit = { _, _ -> },
+    /** Runs SQLite VACUUM (must be outside a transaction). No-op in tests. */
+    private val vacuum: () -> Unit = {},
+    /** Last time VACUUM ran, for the "once a week" rule; [onVacuum] is called when it does. */
+    private val lastVacuumAt: () -> Long = { 0L },
+    private val onVacuum: () -> Unit = {},
 ) {
 
     val sources = dao.observeSources()
@@ -85,6 +92,29 @@ class Repository(
             added += shown
         }
         added
+    }
+
+    suspend fun videoCount() = dao.videoCount()
+
+    /**
+     * Drops videos that aren't favourites, watch later, or saved as a download, and that are older than [policy]
+     * or past the per-source cap. Returns how many rows were removed. Runs VACUUM when a lot were deleted, or when
+     * some were deleted and it has been a week.
+     */
+    suspend fun pruneVideos(policy: VideoPruner.Policy, forceVacuum: Boolean = false): PruneResult = withContext(Dispatchers.IO) {
+        val saved = dao.downloadKeys().map { it.sourceId to it.videoKey }.toSet()
+        val keys = VideoPruner.victims(dao.allVideos(), saved, policy)
+        val bySource = keys.groupBy({ it.first }, { it.second })
+        for ((sid, list) in bySource) {
+            list.chunked(400).forEach { dao.deleteVideos(sid, it) }
+        }
+        val deleted = keys.size
+        val shouldVacuum = forceVacuum || deleted >= AppStorage.VACUUM_AFTER_DELETES ||
+            (deleted > 0 && policy.now - lastVacuumAt() >= AppStorage.VACUUM_EVERY_MS)
+        val did = if (shouldVacuum && (deleted > 0 || forceVacuum)) {
+            runCatching { vacuum(); true }.getOrDefault(false).also { if (it) onVacuum() }
+        } else false
+        PruneResult(deleted, did)
     }
 
     /** Sources (by id) that can load an older page. */

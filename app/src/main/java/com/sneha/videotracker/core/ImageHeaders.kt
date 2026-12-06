@@ -31,6 +31,9 @@ object ImageHeaders {
         chain.proceed(b.build())
     }
 
-    /** The shared client (same DNS and cookie jar as page loads) plus the image headers. */
-    fun client(): OkHttpClient = SourceFetcher.sharedClient.newBuilder().addInterceptor(interceptor).build()
+    /**
+     * Same DNS and cookie jar as page loads, plus the image headers. No OkHttp disk cache: Coil has its own
+     * (capped) thumbnail cache, and sharing the page cache would store every thumbnail twice.
+     */
+    fun client(): OkHttpClient = SourceFetcher.sharedClient.newBuilder().cache(null).addInterceptor(interceptor).build()
 }

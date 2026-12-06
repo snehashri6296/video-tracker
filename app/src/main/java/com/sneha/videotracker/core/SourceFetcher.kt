@@ -326,6 +326,10 @@ class SourceFetcher(
 
     companion object {
         /** One client for pages and the player, so both use the same connection (and IP) for IP-bound stream links. */
+        /** Directory for the shared HTTP cache; set once at startup before the first request. */
+        @Volatile private var httpCacheDir: java.io.File? = null
+        fun installHttpCache(dir: java.io.File) { httpCacheDir = dir }
+
         val sharedClient: OkHttpClient by lazy { defaultClient() }
 
         fun pageTitle(html: String) = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.groupValues?.get(1)?.trim()?.take(120).orEmpty()
@@ -356,6 +360,12 @@ class SourceFetcher(
             .followRedirects(true)
             .dns(SecureDns)
             .cookieJar(BrowserSession.jar)
+            .apply {
+                httpCacheDir?.let { dir ->
+                    dir.mkdirs()
+                    cache(okhttp3.Cache(dir, com.sneha.videotracker.data.AppStorage.HTTP_CACHE_BYTES))
+                }
+            }
             .build()
 
         /** A client for the player: same pool as [sharedClient], plus per-request playback headers for [pageUrl]. */

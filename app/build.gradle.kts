@@ -13,8 +13,8 @@ android {
         applicationId = "com.sneha.videotracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "3.8"
+        versionCode = 18
+        versionName = "3.9"
     }
     buildTypes {
         release { isMinifyEnabled = false }

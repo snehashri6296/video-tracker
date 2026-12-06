@@ -178,6 +178,8 @@ class BrowserActivity : ComponentActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             mediaPlaybackRequiresUserGesture = false
             setSupportZoom(true)
+            // Don't keep HLS segments and player files on disk; the session clears the cache on the way out too
+            cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
             // Popups and pop-unders open new windows; there is nothing to show them in
             setSupportMultipleWindows(false)
             javaScriptCanOpenWindowsAutomatically = false
@@ -556,8 +558,10 @@ class BrowserActivity : ComponentActivity() {
             runCatching { customCallback?.onCustomViewHidden() }
             customView = null
         }
+        runCatching { web.clearCache(true) }
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
+        runCatching { com.sneha.videotracker.data.AppStorage.clearBrowserCache(this) }
         super.onDestroy()
     }
 

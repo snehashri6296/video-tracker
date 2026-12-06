@@ -3,6 +3,7 @@ package com.sneha.videotracker.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -12,6 +13,13 @@ enum class LayoutMode(val label: String) { LIST("List"), COMPACT("Compact list")
 enum class CardSize(val label: String) { SMALL("Small"), MEDIUM("Medium"), LARGE("Large") }
 
 enum class WatchedMode(val label: String) { ON_OPEN("When I open a video"), AFTER_80("After playing 80%"), MANUAL("Only manually") }
+
+data class StoragePrefs(
+    /** Videos older than this many days are dropped (favourites, watch later and downloads are kept). 0 = no age limit. */
+    val pruneDays: Int = AppStorage.DEFAULT_PRUNE_DAYS,
+    /** At most this many videos are kept per source (same exceptions). 0 = no cap. */
+    val maxPerSource: Int = AppStorage.DEFAULT_PRUNE_MAX,
+)
 
 data class LayoutPrefs(
     val mode: LayoutMode = LayoutMode.LIST,
@@ -27,6 +35,8 @@ class Prefs(private val context: Context) {
     private val sizeKey = stringPreferencesKey("card_size")
     private val hideWatchedKey = booleanPreferencesKey("hide_watched")
     private val watchedModeKey = stringPreferencesKey("watched_mode")
+    private val pruneDaysKey = intPreferencesKey("prune_days")
+    private val pruneMaxKey = intPreferencesKey("prune_max")
 
     val layout: Flow<LayoutPrefs> = context.dataStore.data.map { p ->
         LayoutPrefs(
@@ -41,6 +51,20 @@ class Prefs(private val context: Context) {
         context.dataStore.edit {
             it[modeKey] = prefs.mode.name; it[sizeKey] = prefs.size.name
             it[hideWatchedKey] = prefs.hideWatched; it[watchedModeKey] = prefs.watchedMode.name
+        }
+    }
+
+    val storage: Flow<StoragePrefs> = context.dataStore.data.map { p ->
+        StoragePrefs(
+            pruneDays = p[pruneDaysKey] ?: AppStorage.DEFAULT_PRUNE_DAYS,
+            maxPerSource = p[pruneMaxKey] ?: AppStorage.DEFAULT_PRUNE_MAX,
+        )
+    }
+
+    suspend fun setStorage(prefs: StoragePrefs) {
+        context.dataStore.edit {
+            it[pruneDaysKey] = prefs.pruneDays
+            it[pruneMaxKey] = prefs.maxPerSource
         }
     }
 }

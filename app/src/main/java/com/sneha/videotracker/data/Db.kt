@@ -82,6 +82,8 @@ data class VideoEntity(
 
 data class KeyStudio(val videoKey: String, val studio: String)
 
+data class DownloadKey(val sourceId: Long, val videoKey: String)
+
 data class StudioCount(val studio: String, val count: Int)
 
 data class VideoWithSource(
@@ -204,6 +206,15 @@ interface TrackerDao {
     suspend fun allNetworks(): List<NetworkEntity>
 
     // ---- Backup ----
+    @Query("SELECT COUNT(*) FROM videos")
+    suspend fun videoCount(): Int
+
+    @Query("SELECT sourceId, videoKey FROM downloads WHERE sourceId IS NOT NULL AND videoKey IS NOT NULL")
+    suspend fun downloadKeys(): List<DownloadKey>
+
+    @Query("DELETE FROM videos WHERE sourceId = :sourceId AND videoKey IN (:keys)")
+    suspend fun deleteVideos(sourceId: Long, keys: List<String>)
+
     @Query("SELECT * FROM videos")
     suspend fun allVideos(): List<VideoEntity>
 

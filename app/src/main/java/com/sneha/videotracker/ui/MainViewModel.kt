@@ -104,6 +104,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val networks = repo.networks.state(emptyList())
     val favorites = repo.favorites.state(emptyList())
     val layout = prefs.layout.state(LayoutPrefs())
+    val storagePrefs = prefs.storage.state(StoragePrefs())
+    val storage = MutableStateFlow<AppStorage.Breakdown?>(null)
 
     val section = MutableStateFlow<Section>(Section.Home)
     /** In a network: 0 = videos, 1 = favourites */
@@ -184,6 +186,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val scope = loadMoreScope.first()
                 val n = repo.loadMore(scope.map { it.id }) { loadMoreNote.value = it }
+                pruneAfterLoad()
                 val filtered = scope.any { it.studioTerms.isNotEmpty() }
                 messages.tryEmit(when {
                     n > 0 -> "Loaded $n older video${if (n == 1) "" else "s"}"
@@ -320,6 +323,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             refreshing.value = true
             try {
                 val r = repo.refreshSource(req.sourceId)
+                pruneAfterLoad()
                 messages.tryEmit(when {
                     r.failedSources.isNotEmpty() -> "Still couldn't load: ${r.failedSources.joinToString()}"
                     r.newVideos == 0 -> "Loaded. No new videos"
@@ -347,8 +351,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val networkId = if (all) null else (section.value as? Section.Network)?.id
                 val r = if (networkId != null) repo.refreshNetwork(networkId) else repo.refreshAll()
+                val cleaned = pruneAfterLoad()
                 val msg = buildString {
                     append(if (r.newVideos == 0) "No new videos" else "${r.newVideos} new video${if (r.newVideos == 1) "" else "s"}")
+                    if (cleaned > 0) append(" · cleaned $cleaned old")
                     if (r.failedSources.isNotEmpty()) append(" · couldn't load: ${r.failedSources.joinToString()}")
                 }
                 val first = r.browser.firstOrNull()
@@ -388,6 +394,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleFavorite(v: VideoEntity) = viewModelScope.launch { repo.toggleFavorite(v.sourceId, v.videoKey) }
 
     fun setLayout(p: LayoutPrefs) = viewModelScope.launch { prefs.setLayout(p) }
+    fun setStoragePrefs(p: StoragePrefs) = viewModelScope.launch { prefs.setStorage(p) }
+
+    fun refreshStorage() = viewModelScope.launch(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        storage.value = AppStorage.measure(app, repo.videoCount())
+    }
+
+    fun clearThumbnails() = viewModelScope.launch(Dispatchers.IO) {
+        AppStorage.clearThumbnails(getApplication())
+        refreshStorage().join()
+        messages.tryEmit("Thumbnail cache cleared")
+    }
+
+    fun clearBrowserCache() = viewModelScope.launch(Dispatchers.Main) {
+        // WebView.clearCache must run on the main thread
+        AppStorage.clearBrowserCache(getApplication())
+        withContext(Dispatchers.IO) { refreshStorage().join() }
+        messages.tryEmit("Browser cache cleared (site cookies kept)")
+    }
+
+    fun cleanOldVideos() = viewModelScope.launch {
+        val p = storagePrefs.value
+        val r = withContext(Dispatchers.IO) {
+            repo.pruneVideos(VideoPruner.Policy(p.pruneDays, p.maxPerSource), forceVacuum = true)
+        }
+        refreshStorage()
+        messages.tryEmit(when (r.deleted) {
+            0 -> "Nothing to clean — favourites, watch later and downloads are kept"
+            1 -> "Removed 1 old video"
+            else -> "Removed ${r.deleted} old videos"
+        })
+    }
+
+    private suspend fun pruneAfterLoad(): Int {
+        val p = storagePrefs.value
+        return repo.pruneVideos(VideoPruner.Policy(p.pruneDays, p.maxPerSource)).deleted
+    }
 
     // ---- Details ----
     val openVideoKey = MutableStateFlow<Pair<Long, String>?>(null)
