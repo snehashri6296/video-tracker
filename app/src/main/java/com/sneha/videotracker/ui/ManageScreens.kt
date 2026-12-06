@@ -59,6 +59,8 @@ fun SourcesScreen(vm: MainViewModel, onBack: () -> Unit, onAdd: () -> Unit, snac
                             )
                             s.lastError?.let { err ->
                                 Text("Last refresh failed: ${err.lineSequence().first()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                if (com.sneha.videotracker.core.BrowserNeeded.isMarked(err))
+                                    TextButton(onClick = { vm.openBrowser(s.fetchUrl, s.id) }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Open in browser") }
                                 CopyErrorButton(err, s.name)
                             }
                             NetworkPicker(networks, s.networkId, { vm.setSourceNetwork(s.id, it) })

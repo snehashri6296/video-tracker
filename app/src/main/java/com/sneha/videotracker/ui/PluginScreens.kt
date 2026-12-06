@@ -159,14 +159,12 @@ fun StoreScreen(vm: MainViewModel, onBack: () -> Unit, snackbar: SnackbarHostSta
     val folder by vm.storeFolder.collectAsStateWithLifecycle()
     val apiKey by vm.driveApiKey.collectAsStateWithLifecycle()
     vm.installedPlugins.collectAsStateWithLifecycle() // recompose statuses after installs
-    var showSettings by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (offers.isEmpty()) vm.loadStore() }
 
     Scaffold(
         topBar = {
             TopAppBar(title = { Text("Plugin store") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") } },
-                actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, "Store settings") } })
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") } })
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
@@ -189,22 +187,6 @@ fun StoreScreen(vm: MainViewModel, onBack: () -> Unit, snackbar: SnackbarHostSta
                 items(offers, key = { it.id }) { o -> OfferRow(o, vm.storeStatus(o), busy == null) { vm.installOffer(o) } }
             }
         }
-    }
-    if (showSettings) {
-        var f by remember { mutableStateOf(folder) }
-        var k by remember { mutableStateOf(apiKey) }
-        AlertDialog(onDismissRequest = { showSettings = false }, title = { Text("Plugin store") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(f, { f = it }, label = { Text("Plugin store Drive folder (link or ID)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Text("The folder must be shared as \"Anyone with the link: Viewer\". No sign-in is needed.", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(k, { k = it }, label = { Text("Google API key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Text("With an API key the folder is listed through the Drive API instead of the public folder page.", style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { f = PluginManager.DEFAULT_STORE_FOLDER }) { Text("Reset to default folder") }
-                }
-            },
-            confirmButton = { TextButton(onClick = { vm.saveStoreSettings(f, k); showSettings = false }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { showSettings = false }) { Text("Cancel") } })
     }
 }
 

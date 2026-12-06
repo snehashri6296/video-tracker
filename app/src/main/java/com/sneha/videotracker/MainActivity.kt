@@ -23,7 +23,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) handleShare(intent)
         setContent {
-            val dark = isSystemInDarkTheme()
+            val themePref by vm.theme.collectAsState()
+            val dark = when (themePref) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
             val ctx = LocalContext.current
             val scheme = when {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)

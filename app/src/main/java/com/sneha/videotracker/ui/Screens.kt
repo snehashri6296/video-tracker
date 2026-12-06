@@ -30,7 +30,7 @@ import com.sneha.videotracker.data.WatchedMode
 import androidx.compose.ui.focus.focusRequester
 import kotlinx.coroutines.launch
 
-private enum class Page { FEED, SOURCES, NETWORKS, DOWNLOADS, PLUGINS, STORE }
+private enum class Page { FEED, SOURCES, NETWORKS, DOWNLOADS, PLUGINS, STORE, SETTINGS }
 
 @Composable
 fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: () -> Unit) {
@@ -44,6 +44,14 @@ fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: 
         if (sharedUrl != null) { addPrefill = sharedUrl; showAdd = true; onSharedUrlConsumed() }
     }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    val browser = rememberLauncherForActivityResult(OpenInBrowser()) { vm.onBrowserResult(it) }
+    LaunchedEffect(Unit) { vm.browserLaunch.collect { browser.launch(it) } }
+    LaunchedEffect(Unit) {
+        vm.browserPrompt.collect { req ->
+            val r = snackbar.showSnackbar(req.message, actionLabel = "Open in browser", duration = SnackbarDuration.Long)
+            if (r == SnackbarResult.ActionPerformed) vm.openBrowser(req.url, req.sourceId)
+        }
+    }
     BackupDialogs(vm)
     RecommendedPluginsDialog(vm)
     val openAdd = { addPrefill = ""; showAdd = true }
@@ -55,8 +63,12 @@ fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: 
         page == Page.DOWNLOADS -> { BackHandler { page = Page.FEED }; DownloadsScreen(vm, onMenu = { page = Page.FEED }) }
         page == Page.PLUGINS -> { BackHandler { page = Page.FEED }; PluginsScreen(vm, onBack = { page = Page.FEED }, onStore = { page = Page.STORE }, snackbar) }
         page == Page.STORE -> { BackHandler { page = Page.PLUGINS }; StoreScreen(vm, onBack = { page = Page.PLUGINS }, snackbar) }
+        page == Page.SETTINGS -> { BackHandler { page = Page.FEED }
+            SettingsScreen(vm, onBack = { page = Page.FEED }, onSources = { page = Page.SOURCES }, onNetworks = { page = Page.NETWORKS },
+                onPlugins = { page = Page.PLUGINS }, onStore = { page = Page.STORE }, snackbar = snackbar) }
         else -> MainShell(vm, snackbar, onAdd = openAdd, onSources = { page = Page.SOURCES }, onNetworks = { page = Page.NETWORKS },
-            onDownloads = { page = Page.DOWNLOADS }, onPlugins = { page = Page.PLUGINS }, onStore = { page = Page.STORE })
+            onDownloads = { page = Page.DOWNLOADS }, onPlugins = { page = Page.PLUGINS }, onStore = { page = Page.STORE },
+            onSettings = { page = Page.SETTINGS })
     }
     if (showAdd) AddSourceDialog(vm, addPrefill, onDismiss = { showAdd = false; vm.addError.value = null })
 }
@@ -64,7 +76,7 @@ fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () -> Unit, onSources: () -> Unit, onNetworks: () -> Unit, onDownloads: () -> Unit,
-                      onPlugins: () -> Unit, onStore: () -> Unit) {
+                      onPlugins: () -> Unit, onStore: () -> Unit, onSettings: () -> Unit) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val section by vm.section.collectAsStateWithLifecycle()
@@ -146,18 +158,20 @@ private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () 
                         selected = false, onClick = { scope.launch { drawer.close() }; onPlugins() })
                     NavigationDrawerItem(icon = { Icon(Icons.Filled.ShoppingCart, null) }, label = { Text("Plugin store") },
                         selected = false, onClick = { scope.launch { drawer.close() }; onStore() })
+                    NavigationDrawerItem(icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") },
+                        selected = false, onClick = { scope.launch { drawer.close() }; onSettings() })
                     Spacer(Modifier.height(16.dp))
                 }
             }
         },
     ) {
-        FeedScreen(vm, snackbar, onMenu = { scope.launch { drawer.open() } }, onAdd = onAdd, networks = networks)
+        FeedScreen(vm, snackbar, onMenu = { scope.launch { drawer.open() } }, onAdd = onAdd, networks = networks, onSettings = onSettings)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: () -> Unit, onAdd: () -> Unit, networks: List<NetworkEntity>) {
+private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: () -> Unit, onAdd: () -> Unit, networks: List<NetworkEntity>, onSettings: () -> Unit) {
     val groups by vm.groups.collectAsStateWithLifecycle()
     val chipSources by vm.chipSources.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
@@ -204,7 +218,7 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
                 actions = {
                     if (section != Section.Home) IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search") }
                     IconButton(onClick = { vm.refresh() }) { Icon(Icons.Filled.Refresh, "Refresh") }
-                    if (section != Section.Home) LayoutMenu(vm)
+                    LayoutMenu(vm, onSettings)
                 },
             )
         },
@@ -386,9 +400,9 @@ private fun FilterSheet(vm: MainViewModel, onDismiss: () -> Unit) {
     }
 }
 
+/** The three-dot menu: Settings plus the backup actions. All preferences live on the Settings screen. */
 @Composable
-private fun LayoutMenu(vm: MainViewModel) {
-    val layout by vm.layout.collectAsStateWithLifecycle()
+private fun LayoutMenu(vm: MainViewModel, onSettings: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) vm.exportBackup(uri)
@@ -396,63 +410,14 @@ private fun LayoutMenu(vm: MainViewModel) {
     // .rse is our own extension, so accept any file and check its contents
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.readBackup(uri) }
     Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "Layout options") }
+        IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "More") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            Text("Backup", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Filled.Settings, null) }, onClick = { open = false; onSettings() })
+            HorizontalDivider()
             DropdownMenuItem(text = { Text("Export backup (.rse)") }, leadingIcon = { Icon(AppIcons.Download, null) },
                 onClick = { open = false; exporter.launch(vm.backupFileName()) })
             DropdownMenuItem(text = { Text("Import backup") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) },
                 onClick = { open = false; importer.launch(arrayOf("*/*")) })
-            HorizontalDivider()
-            val dlOn by vm.downloadsEnabled.collectAsStateWithLifecycle()
-            Text("Downloads", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-            DropdownMenuItem(text = { Text("On") }, leadingIcon = { RadioButton(selected = dlOn, onClick = null) },
-                onClick = { vm.setDownloadsEnabled(true) })
-            DropdownMenuItem(text = { Text("Off") }, leadingIcon = { RadioButton(selected = !dlOn, onClick = null) },
-                onClick = { vm.setDownloadsEnabled(false) })
-            HorizontalDivider()
-            val dns by vm.secureDns.collectAsStateWithLifecycle()
-            Text("Secure DNS", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-            com.sneha.videotracker.core.SecureDns.Provider.entries.forEach { p ->
-                DropdownMenuItem(
-                    text = { Text(p.label) },
-                    leadingIcon = { RadioButton(selected = dns == p, onClick = null) },
-                    onClick = { vm.setSecureDns(p) },
-                )
-            }
-            HorizontalDivider()
-            Text("Layout", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-            LayoutMode.entries.forEach { m ->
-                DropdownMenuItem(
-                    text = { Text(m.label) },
-                    leadingIcon = { RadioButton(selected = layout.mode == m, onClick = null) },
-                    onClick = { vm.setLayout(layout.copy(mode = m)) },
-                )
-            }
-            HorizontalDivider()
-            Text(if (layout.mode == LayoutMode.GRID) "Card size" else "Thumbnail size", style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-            CardSize.entries.forEach { s ->
-                DropdownMenuItem(
-                    text = { Text(s.label) },
-                    leadingIcon = { RadioButton(selected = layout.size == s, onClick = null) },
-                    onClick = { vm.setLayout(layout.copy(size = s)) },
-                )
-            }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text("Hide watched") },
-                leadingIcon = { Checkbox(checked = layout.hideWatched, onCheckedChange = null) },
-                onClick = { vm.setLayout(layout.copy(hideWatched = !layout.hideWatched)) },
-            )
-            Text("Mark as watched", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-            WatchedMode.entries.forEach { m ->
-                DropdownMenuItem(
-                    text = { Text(m.label) },
-                    leadingIcon = { RadioButton(selected = layout.watchedMode == m, onClick = null) },
-                    onClick = { vm.setLayout(layout.copy(watchedMode = m)) },
-                )
-            }
         }
     }
 }
@@ -507,6 +472,8 @@ private fun AddSourceDialog(vm: MainViewModel, prefill: String, onDismiss: () ->
                 error?.let {
                     Spacer(Modifier.height(8.dp))
                     Text(it.lineSequence().first(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    if (com.sneha.videotracker.core.BrowserNeeded.isMarked(it))
+                        TextButton(onClick = { vm.openBrowser(com.sneha.videotracker.core.SourceFetcher.normalize(url), null) }) { Text("Open in browser") }
                     CopyErrorButton(it, url)
                 }
             }
