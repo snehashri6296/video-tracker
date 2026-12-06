@@ -124,8 +124,16 @@ class Repository(
     suspend fun removeSource(id: Long) = withContext(Dispatchers.IO) { dao.deleteSource(id) }
 
     /** Fetches every source; videos not seen before are marked NEW and older NEW badges are cleared. */
-    suspend fun refreshAll(): RefreshResult = withContext(Dispatchers.IO) {
-        val sources = dao.allSources()
+    suspend fun refreshAll(): RefreshResult = refreshSources(networkId = null)
+
+    /** Fetches only the sources in [networkId]; NEW badges on other networks are left alone. */
+    suspend fun refreshNetwork(networkId: Long): RefreshResult = refreshSources(networkId)
+
+    private suspend fun refreshSources(networkId: Long?): RefreshResult = withContext(Dispatchers.IO) {
+        val sources = dao.allSources().let { all ->
+            if (networkId == null) all else all.filter { it.networkId == networkId }
+        }
+        if (sources.isEmpty()) return@withContext RefreshResult(0, emptyList())
         val gate = Semaphore(4)
         val fetched = coroutineScope {
             sources.map { s ->
@@ -136,7 +144,7 @@ class Repository(
                 }
             }.awaitAll()
         }
-        dao.clearNew()
+        if (networkId == null) dao.clearNew() else dao.clearNewForSources(sources.map { it.id })
         val now = System.currentTimeMillis()
         var newCount = 0
         val failed = mutableListOf<String>()

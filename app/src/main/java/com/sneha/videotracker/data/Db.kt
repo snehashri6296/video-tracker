@@ -187,6 +187,9 @@ interface TrackerDao {
     @Query("UPDATE videos SET isNew = 0 WHERE isNew = 1")
     suspend fun clearNew()
 
+    @Query("UPDATE videos SET isNew = 0 WHERE isNew = 1 AND sourceId IN (:sourceIds)")
+    suspend fun clearNewForSources(sourceIds: List<Long>)
+
     @Query("SELECT thumbnail FROM videos WHERE sourceId IN (SELECT id FROM sources WHERE networkId = :networkId) AND thumbnail IS NOT NULL ORDER BY sortTime DESC LIMIT 24")
     suspend fun networkThumbnails(networkId: Long): List<String>
 

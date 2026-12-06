@@ -20,6 +20,9 @@ import com.sneha.videotracker.core.plugin.RejectedPlugin
 import java.net.URI
 
 sealed interface Section {
+    /** Home: list of networks (icon + name). */
+    data object Home : Section
+    /** Combined feed of every source. */
     data object All : Section
     data object Favorites : Section
     data object WatchLater : Section
@@ -99,7 +102,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val favorites = repo.favorites.state(emptyList())
     val layout = prefs.layout.state(LayoutPrefs())
 
-    val section = MutableStateFlow<Section>(Section.All)
+    val section = MutableStateFlow<Section>(Section.Home)
     /** In a network: 0 = videos, 1 = favourites */
     val networkTab = MutableStateFlow(0)
     val selectedSource = MutableStateFlow<Long?>(null)
@@ -111,7 +114,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val chipSources: StateFlow<List<SourceEntity>> = combine(sources, section) { list, s ->
         when (s) {
             Section.All -> list
-            Section.Favorites, Section.WatchLater -> emptyList()
+            Section.Home, Section.Favorites, Section.WatchLater -> emptyList()
             is Section.Network -> list.filter { it.networkId == s.id }
         }
     }.state(emptyList())
@@ -133,6 +136,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             when (val s = f.section) {
                 // A source's studio filter applies to its feed; Favourites and Watch later keep what you saved
+                Section.Home -> emptyList()
                 Section.All -> listOf(VideoGroup(null, null, all.filter { it.passesStudioFilter }.pick()))
                 Section.WatchLater -> listOf(VideoGroup(null, null, all.filter { it.video.watchLater }.pick()))
                 Section.Favorites -> {
@@ -282,12 +286,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Video currently shown in details, used by the player to mark it watched. */
     fun markOpenWatched() { openVideo.value?.let { if (!it.video.isWatched) setWatched(it.video, true) } }
 
-    fun refresh() {
+    fun refresh(all: Boolean = false) {
         if (refreshing.value) return
         viewModelScope.launch {
             refreshing.value = true
             try {
-                val r = repo.refreshAll()
+                val networkId = if (all) null else (section.value as? Section.Network)?.id
+                val r = if (networkId != null) repo.refreshNetwork(networkId) else repo.refreshAll()
                 val msg = buildString {
                     append(if (r.newVideos == 0) "No new videos" else "${r.newVideos} new video${if (r.newVideos == 1) "" else "s"}")
                     if (r.failedSources.isNotEmpty()) append(" · couldn't load: ${r.failedSources.joinToString()}")
@@ -363,7 +368,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteNetwork(id: Long) = viewModelScope.launch {
-        if ((section.value as? Section.Network)?.id == id) go(Section.All)
+        if ((section.value as? Section.Network)?.id == id) go(Section.Home)
         repo.deleteNetwork(id)
     }
 
@@ -538,7 +543,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Sources that were waiting for a plugin pick up right away. */
-    private fun refreshAfterInstall() { viewModelScope.launch(Dispatchers.Main) { refresh() } }
+    private fun refreshAfterInstall() { viewModelScope.launch(Dispatchers.Main) { refresh(all = true) } }
 
     // ---- Secure DNS ----
     val secureDns = MutableStateFlow(com.sneha.videotracker.core.SecureDns.provider)
