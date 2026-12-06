@@ -1,0 +1,113 @@
+package com.sneha.videotracker.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sneha.videotracker.BuildConfig
+import com.sneha.videotracker.core.SecureDns
+import com.sneha.videotracker.core.plugin.PluginManager
+import com.sneha.videotracker.data.CardSize
+import com.sneha.videotracker.data.LayoutMode
+import com.sneha.videotracker.data.WatchedMode
+
+/** Every preference in one place. Values live under the same keys as before, so saved settings carry over. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSources: () -> Unit, onNetworks: () -> Unit, onPlugins: () -> Unit, onStore: () -> Unit,
+                   snackbar: SnackbarHostState) {
+    val layout by vm.layout.collectAsStateWithLifecycle()
+    val theme by vm.theme.collectAsStateWithLifecycle()
+    val dns by vm.secureDns.collectAsStateWithLifecycle()
+    val dlOn by vm.downloadsEnabled.collectAsStateWithLifecycle()
+    val folder by vm.storeFolder.collectAsStateWithLifecycle()
+    val apiKey by vm.driveApiKey.collectAsStateWithLifecycle()
+    var confirmCookies by remember { mutableStateOf(false) }
+
+    @Composable fun Group(title: String) = Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp))
+    @Composable fun Label(t: String) = Text(t, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+    @Composable fun Radio(text: String, selected: Boolean, onClick: () -> Unit) =
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = selected, onClick = null); Spacer(Modifier.width(12.dp)); Text(text); Spacer(Modifier.height(36.dp))
+        }
+    @Composable fun Switch(text: String, hint: String?, on: Boolean, onChange: (Boolean) -> Unit) =
+        Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text(text); hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+            androidx.compose.material3.Switch(checked = on, onCheckedChange = null)
+        }
+    @Composable fun Nav(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) =
+        ListItem(headlineContent = { Text(text) }, leadingContent = { Icon(icon, null) }, trailingContent = { Icon(Icons.Filled.KeyboardArrowRight, null) },
+            modifier = Modifier.clickable(onClick = onClick))
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("Settings") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") } }) },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            Group("Appearance")
+            Label("Theme")
+            listOf("system" to "Follow system", "light" to "Light", "dark" to "Dark").forEach { (k, l) -> Radio(l, theme == k) { vm.setTheme(k) } }
+            Label("Layout")
+            LayoutMode.entries.forEach { m -> Radio(m.label, layout.mode == m) { vm.setLayout(layout.copy(mode = m)) } }
+            Label(if (layout.mode == LayoutMode.GRID) "Panel (card) size" else "Panel (thumbnail) size")
+            CardSize.entries.forEach { s -> Radio(s.label, layout.size == s) { vm.setLayout(layout.copy(size = s)) } }
+            Switch("Hide watched videos", null, layout.hideWatched) { vm.setLayout(layout.copy(hideWatched = it)) }
+
+            HorizontalDivider(Modifier.padding(top = 12.dp))
+            Group("Network")
+            Label("Secure DNS")
+            SecureDns.Provider.entries.forEach { p -> Radio(p.label, dns == p) { vm.setSecureDns(p) } }
+            Label("Browser fallback")
+            Text("When a site blocks the app, open it in the browser screen from the source or the refresh message. The page and the site's cookies are reused for later refreshes until the site rejects them.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
+            TextButton(onClick = { confirmCookies = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear site cookies") }
+
+            HorizontalDivider(Modifier.padding(top = 4.dp))
+            Group("Sources & plugins")
+            Nav(Icons.Filled.Edit, "Manage networks", onNetworks)
+            Nav(Icons.Filled.Settings, "Manage sources", onSources)
+            Nav(Icons.Filled.Build, "Plugins", onPlugins)
+            Nav(Icons.Filled.ShoppingCart, "Plugin store", onStore)
+            var f by remember(folder) { mutableStateOf(folder) }
+            var k by remember(apiKey) { mutableStateOf(apiKey) }
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(4.dp))
+                OutlinedTextField(f, { f = it }, label = { Text("Plugin store Drive folder (link or ID)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("The folder must be shared as \"Anyone with the link: Viewer\". No sign-in is needed.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(k, { k = it }, label = { Text("Google API key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row {
+                    TextButton(onClick = { vm.saveStoreSettings(f, k); vm.messages.tryEmit("Plugin store saved") }) { Text("Save store settings") }
+                    TextButton(onClick = { f = PluginManager.DEFAULT_STORE_FOLDER }) { Text("Reset folder") }
+                }
+            }
+
+            HorizontalDivider(Modifier.padding(top = 4.dp))
+            Group("Playback & downloads")
+            Label("Mark as watched")
+            WatchedMode.entries.forEach { m -> Radio(m.label, layout.watchedMode == m) { vm.setLayout(layout.copy(watchedMode = m)) } }
+            Switch("Download button", "Direct download of a playable file to Movies/VideoTracker", dlOn) { vm.setDownloadsEnabled(it) }
+            Text("Save video sends the page link to the YTDLnis app (install it separately). It isn't affected by the switch above.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+
+            HorizontalDivider(Modifier.padding(top = 12.dp))
+            Group("About")
+            ListItem(headlineContent = { Text("Video Tracker ${BuildConfig.VERSION_NAME}") }, supportingContent = { Text("Free software, GPL-3.0") })
+        }
+    }
+    if (confirmCookies) AlertDialog(
+        onDismissRequest = { confirmCookies = false },
+        title = { Text("Clear site cookies?") },
+        text = { Text("Sites that needed the browser will ask for it again on the next refresh.") },
+        confirmButton = { TextButton(onClick = { confirmCookies = false; vm.clearSiteCookies() }) { Text("Clear") } },
+        dismissButton = { TextButton(onClick = { confirmCookies = false }) { Text("Cancel") } },
+    )
+}

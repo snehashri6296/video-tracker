@@ -11,7 +11,7 @@ import com.sneha.videotracker.core.plugin.Plugins
 import com.sneha.videotracker.core.plugin.SitePlugin
 
 /** [message] is a short, user-facing reason; [details] has everything useful for diagnosing (copyable in the UI). */
-class SourceException(message: String, val details: String = message) : Exception(message)
+open class SourceException(message: String, val details: String = message) : Exception(message)
 
 /** All network work: turning a pasted URL into a source, and fetching its current videos. Pure JVM. */
 class SourceFetcher(
@@ -20,6 +20,8 @@ class SourceFetcher(
     private data class Page(val url: String, val body: String, val contentType: String?)
 
     private fun get(url: String): Page {
+        // The page the user just loaded in the browser screen is parsed as if it had been fetched
+        BrowserSession.pageFor(normalize(url))?.let { return Page(url, it, "text/html") }
         val plugin = Plugins.forUrl(url)
         // Some sites answer 429 to a browser User-Agent sent from a non-browser client, while YouTube pages need a
         // browser one. A plugin can say which to try first; the other one is the fallback.
@@ -27,7 +29,7 @@ class SourceFetcher(
             YouTube.isYouTubeHost(url) || plugin?.userAgent == "browser" -> listOf(BROWSER_UA, APP_UA)
             plugin?.userAgent == "appOnly" -> listOf(APP_UA)
             else -> listOf(APP_UA, BROWSER_UA)
-        }
+        }.let { list -> BrowserSession.userAgentFor(url)?.let { listOf(it) } ?: list } // cookies from the browser belong to its agent
         val retryCodes = plugin?.retryOn ?: RETRY_CODES
         var lastCode = 0
         for ((i, ua) in agents.withIndex()) {
@@ -37,7 +39,7 @@ class SourceFetcher(
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/rss+xml,*/*;q=0.8")
                 .header("Accept-Language", "en-US,en;q=0.9")
                 // Skip the EU cookie-consent interstitial on YouTube pages; plugins can add their own cookies
-                .header("Cookie", "CONSENT=YES+1; SOCS=CAI" + (plugin?.cookies?.let { "; $it" } ?: ""))
+                .header("Cookie", "CONSENT=YES+1; SOCS=CAI" + (plugin?.cookies?.let { "; $it" } ?: "") + (BrowserSession.cookieHeader(url)?.let { "; $it" } ?: ""))
             plugin?.headers?.forEach { (k, v) -> b.header(k, v) }
             val req = b.build()
             // A reset/refused connection is retried with the next User-Agent (some filters only reset non-browser clients)
@@ -45,6 +47,9 @@ class SourceFetcher(
                 if (resp.isSuccessful) {
                     val body = resp.body?.string() ?: throw SourceException("Empty response from ${hostOf(url)}")
                     val finalUrl = resp.request.url.toString()
+                    if (BrowserSession.looksLikeChallenge(body)) throw BrowserNeeded(
+                        "${hostOf(url)} is asking you to prove you're a person. Open it in the browser.",
+                        "Challenge page\nRequested: $url\nLanded on: $finalUrl\nHTTP ${resp.code}, ${body.length} chars\nPage title: ${pageTitle(body)}\nUser-Agent: $ua")
                     (blockPageReason(body, url, finalUrl) ?: pluginBlockReason(plugin, body))?.let { reason ->
                         throw SourceException(reason, "$reason\nRequested: $url\nLanded on: $finalUrl\nHTTP ${resp.code}, ${body.length} chars\nPage title: ${pageTitle(body)}\nUser-Agent: $ua\nPlugin: ${plugin ?: "none"}")
                     }
@@ -52,18 +57,21 @@ class SourceFetcher(
                 }
                 lastCode = resp.code
                 plugin?.statusMessages?.get(resp.code.toString())?.let { msg ->
+                    val d = "$msg\nHTTP ${resp.code} ${resp.message}\nRequested: $url\nUser-Agent: $ua\nPlugin: $plugin"
+                    if (resp.code in BROWSER_CODES) throw BrowserNeeded(msg, d)
                     throw SourceException(msg, "$msg\nHTTP ${resp.code} ${resp.message}\nRequested: $url\nUser-Agent: $ua\nPlugin: $plugin")
                 }
-                if (resp.code !in retryCodes) throw SourceException(
-                    "HTTP ${resp.code} ${resp.message} from ${hostOf(url)}",
-                    "HTTP ${resp.code} ${resp.message}\nRequested: $url\nLanded on: ${resp.request.url}\nUser-Agent: $ua\nServer: ${resp.header("Server")}\nPlugin: ${plugin ?: "none"}",
-                )
+                if (resp.code !in retryCodes) {
+                    val short = "HTTP ${resp.code} ${resp.message} from ${hostOf(url)}"
+                    val d = "HTTP ${resp.code} ${resp.message}\nRequested: $url\nLanded on: ${resp.request.url}\nUser-Agent: $ua\nServer: ${resp.header("Server")}\nPlugin: ${plugin ?: "none"}"
+                    throw if (resp.code in BROWSER_CODES) BrowserNeeded(short, d) else SourceException(short, d)
+                }
             }
         }
-        throw SourceException(
-            if (lastCode == 429) "${hostOf(url)} is rate-limiting or blocking the app (HTTP 429). Try again in a few minutes."
-            else "HTTP $lastCode from ${hostOf(url)}"
-        )
+        if (lastCode in BROWSER_CODES) throw BrowserNeeded(
+            "${hostOf(url)} refused the app (HTTP $lastCode). Open it in the browser to continue.",
+            "HTTP $lastCode from ${hostOf(url)}\nRequested: $url\nStored browser session: ${BrowserSession.hasSession(url)}\nPlugin: ${plugin ?: "none"}")
+        throw SourceException("HTTP $lastCode from ${hostOf(url)}")
     }
 
     private fun pluginBlockReason(p: SitePlugin?, body: String): String? {
@@ -207,7 +215,7 @@ class SourceFetcher(
                 val next = HtmlScanner.nextPageUrl(page.body, page.url)
                     ?.takeIf { n -> listOfNotNull(fetchUrl, cursor, page.url).none { samePage(it, n) } }
                 val items = HtmlScanner.scrapeVideos(page.body, page.url)
-                if (items.isEmpty() && Plugins.forUrl(page.url)?.requireItems == true) throw emptyListing(page)
+                if (items.isEmpty() && (cursor == null || Plugins.forUrl(page.url)?.requireItems == true)) throw emptyListing(page)
                 FetchResult(items, next)
             }
             SourceType.GAMMA -> {
@@ -254,7 +262,11 @@ class SourceFetcher(
             else -> "${hostOf(page.url)} loaded but showed no videos (page: \"$title\")"
         }
         val p = Plugins.forUrl(page.url)
-        return SourceException(reason, "$reason\nLanded on: ${page.url}\n${page.body.length} chars, content-type ${page.contentType}\nPage title: $title\nPlugin: ${p ?: "none"}\nStart of page: ${page.body.take(300).replace(Regex("\\s+"), " ")}")
+        val details = "$reason\nLanded on: ${page.url}\n${page.body.length} chars, content-type ${page.contentType}\nPage title: $title\nPlugin: ${p ?: "none"}\nStart of page: ${page.body.take(300).replace(Regex("\\s+"), " ")}"
+        val ageGate = reason.contains("age verification")
+        val fromBrowser = BrowserSession.pageFor(normalize(page.url)) != null
+        // An empty page from a plain fetch may just be a site that needs a real browser; one the browser itself loaded is a plugin problem
+        return if (ageGate || fromBrowser) SourceException(reason, details) else BrowserNeeded(reason + ". Open it in the browser.", details)
     }
 
     companion object {
@@ -281,12 +293,14 @@ class SourceFetcher(
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
         const val APP_UA = "VideoTracker/1.0 (Android)"
         private val RETRY_CODES = setOf(403, 429, 503)
+        private val BROWSER_CODES = setOf(403, 429, 503)
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .dns(SecureDns)
+            .cookieJar(BrowserSession.jar)
             .build()
 
         /** Same page ignoring a trailing slash before the query, e.g. /gallery/?x vs /gallery?x. */

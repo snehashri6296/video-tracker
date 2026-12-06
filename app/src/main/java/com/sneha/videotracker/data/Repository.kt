@@ -12,7 +12,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-data class RefreshResult(val newVideos: Int, val failedSources: List<String>)
+/** [browser] = sources (id, url) that need the visible browser screen. */
+data class RefreshResult(val newVideos: Int, val failedSources: List<String>, val browser: List<Pair<Long, String>> = emptyList())
 
 class Repository(
     internal val dao: TrackerDao,
@@ -129,9 +130,16 @@ class Repository(
     /** Fetches only the sources in [networkId]; NEW badges on other networks are left alone. */
     suspend fun refreshNetwork(networkId: Long): RefreshResult = refreshSources(networkId)
 
-    private suspend fun refreshSources(networkId: Long?): RefreshResult = withContext(Dispatchers.IO) {
+    /** Fetches a single source (used right after the user passed a check in the browser screen). */
+    suspend fun refreshSource(sourceId: Long): RefreshResult = refreshSources(networkId = null, onlySource = sourceId)
+
+    private suspend fun refreshSources(networkId: Long?, onlySource: Long? = null): RefreshResult = withContext(Dispatchers.IO) {
         val sources = dao.allSources().let { all ->
-            if (networkId == null) all else all.filter { it.networkId == networkId }
+            when {
+                onlySource != null -> all.filter { it.id == onlySource }
+                networkId == null -> all
+                else -> all.filter { it.networkId == networkId }
+            }
         }
         if (sources.isEmpty()) return@withContext RefreshResult(0, emptyList())
         val gate = Semaphore(4)
@@ -144,10 +152,11 @@ class Repository(
                 }
             }.awaitAll()
         }
-        if (networkId == null) dao.clearNew() else dao.clearNewForSources(sources.map { it.id })
+        if (networkId == null && onlySource == null) dao.clearNew() else dao.clearNewForSources(sources.map { it.id })
         val now = System.currentTimeMillis()
         var newCount = 0
         val failed = mutableListOf<String>()
+        val browser = mutableListOf<Pair<Long, String>>()
         for ((s, result) in fetched) {
             result.onSuccess { page ->
                 val items = page.items
@@ -166,12 +175,13 @@ class Repository(
                 pluginResult(s.fetchUrl, null)
                 dao.updateSource(s.copy(lastRefreshedAt = now, lastError = null, nextCursor = if (s.nextCursor == null) page.next ?: END else s.nextCursor))
             }.onFailure { e ->
+                if (e is com.sneha.videotracker.core.BrowserNeeded) browser += s.id to s.fetchUrl
                 failed += "${s.name} (${e.message ?: e.javaClass.simpleName})"
                 dao.updateSource(s.copy(lastError = errorText(e)))
                 pluginResult(s.fetchUrl, e.message ?: e.javaClass.simpleName)
             }
         }
-        RefreshResult(newCount, failed)
+        RefreshResult(newCount, failed, browser)
     }
 
     private fun FeedItem.toEntity(sourceId: Long, now: Long, isNew: Boolean, sortTime: Long = publishedAt ?: now) = VideoEntity(

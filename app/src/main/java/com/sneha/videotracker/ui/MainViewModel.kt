@@ -86,6 +86,9 @@ data class DownloadInfo(
 
 data class VideoGroup(val title: String?, val logo: String?, val videos: List<VideoWithSource>)
 
+/** A request to open the visible browser screen; [sourceId] null = adding a new source. */
+data class BrowserRequest(val url: String, val sourceId: Long?, val message: String = "")
+
 data class DetailsState(val loading: Boolean = true, val details: VideoDetails? = null, val error: String? = null)
 
 private data class Filters(val section: Section, val tab: Int, val source: Long?, val search: SearchFilters, val hideWatched: Boolean)
@@ -286,6 +289,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Video currently shown in details, used by the player to mark it watched. */
     fun markOpenWatched() { openVideo.value?.let { if (!it.video.isWatched) setWatched(it.video, true) } }
 
+    // ---- Browser fallback ----
+    /** Snackbar offer after a refresh left sources that need the browser. */
+    val browserPrompt = MutableSharedFlow<BrowserRequest>(extraBufferCapacity = 2)
+    /** Tells the UI to open the browser screen for this URL. */
+    val browserLaunch = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    private var pendingBrowser: BrowserRequest? = null
+
+    fun openBrowser(url: String, sourceId: Long?) {
+        pendingBrowser = BrowserRequest(url, sourceId)
+        browserLaunch.tryEmit(url)
+    }
+
+    /** Called when the browser screen closes: [url] is non-null when the user tapped Done (page and cookies were saved). */
+    fun onBrowserResult(url: String?) {
+        val req = pendingBrowser; pendingBrowser = null
+        if (url == null || req == null) return
+        if (req.sourceId == null) { messages.tryEmit("Page loaded. Tap Add again to use it."); return }
+        viewModelScope.launch {
+            refreshing.value = true
+            try {
+                val r = repo.refreshSource(req.sourceId)
+                messages.tryEmit(when {
+                    r.failedSources.isNotEmpty() -> "Still couldn't load: ${r.failedSources.joinToString()}"
+                    r.newVideos == 0 -> "Loaded. No new videos"
+                    else -> "Loaded ${r.newVideos} new video${if (r.newVideos == 1) "" else "s"}"
+                })
+            } finally { refreshing.value = false }
+        }
+    }
+
+    fun clearSiteCookies() {
+        com.sneha.videotracker.core.BrowserSession.clearCookies()
+        BrowserActivity.clearWebViewCookies()
+        messages.tryEmit("Site cookies cleared")
+    }
+
+    // ---- Theme ----
+    private val appSettings get() = (getApplication<Application>() as VideoTrackerApp).settings
+    val theme = MutableStateFlow(appSettings.getString(VideoTrackerApp.KEY_THEME, "system") ?: "system")
+    fun setTheme(t: String) { theme.value = t; appSettings.edit().putString(VideoTrackerApp.KEY_THEME, t).apply() }
+
     fun refresh(all: Boolean = false) {
         if (refreshing.value) return
         viewModelScope.launch {
@@ -297,7 +341,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     append(if (r.newVideos == 0) "No new videos" else "${r.newVideos} new video${if (r.newVideos == 1) "" else "s"}")
                     if (r.failedSources.isNotEmpty()) append(" · couldn't load: ${r.failedSources.joinToString()}")
                 }
-                messages.tryEmit(msg)
+                val first = r.browser.firstOrNull()
+                if (first != null) browserPrompt.tryEmit(BrowserRequest(first.second, first.first,
+                    "$msg\n${r.browser.size} source${if (r.browser.size == 1) "" else "s"} need${if (r.browser.size == 1) "s" else ""} the browser"))
+                else messages.tryEmit(msg)
             } finally {
                 refreshing.value = false
             }
