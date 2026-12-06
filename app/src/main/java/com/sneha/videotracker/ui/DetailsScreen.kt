@@ -74,10 +74,26 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     val layout by vm.layout.collectAsStateWithLifecycle()
     var sniffedStream by remember(d) { mutableStateOf<Stream?>(null) }
     val streams = remember(d, sniffedStream) { d?.streams.orEmpty() + listOfNotNull(sniffedStream) }
-    val player = remember(d, sniffedStream) { if (streams.isEmpty()) null else buildPlayer(context, d?.pageUrl ?: v?.video?.link) }
+    val player = remember(d, sniffedStream) { if (streams.isEmpty()) null else buildPlayer(context, sniffedStream?.referer ?: d?.pageUrl ?: v?.video?.link) }
     var playerError by remember(d, sniffedStream) { mutableStateOf<String?>(null) }
-    val playInBrowser = rememberLauncherForActivityResult(PlayInBrowser()) { media ->
-        if (media != null) { sniffedStream = Stream(media, "From browser"); playing = true }
+    fun adopt(found: FoundStream?, label: String) {
+        if (found == null) return
+        sniffedStream = Stream(found.media, label, referer = found.referer)
+        streamIndex = d?.streams?.size ?: 0
+        playing = true
+    }
+    val playInBrowser = rememberLauncherForActivityResult(PlayInBrowser()) { adopt(it, "From browser") }
+    val findStream = rememberLauncherForActivityResult(FindStream()) { adopt(it, "From player") }
+    val pagePlugin = com.sneha.videotracker.core.plugin.Plugins.forUrl(d?.pageUrl ?: v?.video?.link)
+    fun findRequest(): FindRequest? {
+        val page = d?.pageUrl ?: v?.video?.link
+        val embed = d?.playerEmbed ?: return page?.let { FindRequest(it) }
+        return FindRequest(embed, referer = page, preferHost = pagePlugin?.preferStreamHost, minMainSec = pagePlugin?.minMainSeconds ?: 120)
+    }
+    fun startPlay() {
+        if (player != null) playing = true
+        else if (d?.youTubeId != null) openYouTube(context, d.youTubeId)
+        else findRequest()?.let { findStream.launch(it) }
     }
     DisposableEffect(player) {
         // If a stream fails, try the next one; after the last, show why
@@ -151,10 +167,8 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     AsyncImage(d?.thumbnail ?: v?.video?.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     when {
                         state.loading -> CircularProgressIndicator()
-                        d?.youTubeId != null || player != null -> Box(
-                            Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).clickable {
-                                if (d?.youTubeId != null && player == null) openYouTube(context, d.youTubeId) else playing = true
-                            },
+                        d?.youTubeId != null || player != null || d?.playerEmbed != null -> Box(
+                            Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).clickable { startPlay() },
                             contentAlignment = Alignment.Center,
                         ) { Icon(Icons.Filled.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(40.dp)) }
                     }
@@ -189,7 +203,7 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     Text(it.lineSequence().first(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     CopyErrorButton(it + "\nPage: " + (d?.pageUrl ?: "") + "\nStreams:\n" + streams.joinToString("\n") { s -> s.label + " " + s.url }, "player")
                 }
-                if (d != null && !state.loading && streams.isEmpty() && d.youTubeId == null && state.error == null) {
+                if (d != null && !state.loading && streams.isEmpty() && d.youTubeId == null && d.playerEmbed == null && state.error == null) {
                     Spacer(Modifier.height(8.dp))
                     Text("No playable source found on this page.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -207,6 +221,7 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (d?.youTubeId != null) Button(onClick = { openYouTube(context, d.youTubeId) }) { Text("Play in YouTube") }
+                    if (player == null && d?.playerEmbed != null && d.youTubeId == null) Button(onClick = { startPlay() }) { Text("Play") }
                     if (player != null && !playing) Button(onClick = { playing = true }) { Text(if (streams.first().label.contains("Trailer", true)) "Play trailer" else "Play") }
                     if (downloadsOn) d?.downloadUrl?.let { url ->
                         OutlinedButton(onClick = { vm.startDownload(url, d.title, v, d.thumbnail) }) { Text(if (streams.any { it.label.contains("Trailer", true) }) "Download trailer" else "Download") }
@@ -215,10 +230,10 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                         OutlinedButton(onClick = { sendToYtdlnis(context, page) }) { Text("Save video") }
                     }
                     val page = d?.pageUrl ?: v?.video?.link
-                    if (state.needsBrowser || (d != null && streams.isEmpty() && d.youTubeId == null)) {
+                    if (state.needsBrowser || (d != null && streams.isEmpty() && d.youTubeId == null && d.playerEmbed == null)) {
                         OutlinedButton(onClick = { page?.let(vm::openBrowserForDetails) }) { Text("Open in browser") }
                     }
-                    if (page != null) OutlinedButton(onClick = { playInBrowser.launch(page) }) { Text("Play in browser") }
+                    if (page != null) OutlinedButton(onClick = { findRequest()?.let { playInBrowser.launch(it) } }) { Text("Play in browser") }
                     OutlinedButton(onClick = { openBrowser(context, page ?: return@OutlinedButton) }) { Text("Open page") }
                 }
                 if (streams.size > 1) {

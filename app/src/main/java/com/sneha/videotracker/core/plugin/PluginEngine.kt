@@ -158,7 +158,7 @@ object PluginEngine {
         val streams = order(own.ifEmpty { d.streams }, det.optString("streamOrder", "asIs"))
         val download = when (val dl = det.opt("download") ?: "generic") {
             "none" -> null
-            "bestUpTo720" -> (own.sortedByDescending { it.height }.let { s -> s.firstOrNull { it.height in 1..720 && !it.isHls } ?: s.firstOrNull { !it.isHls } })?.url ?: d.downloadUrl
+            "bestUpTo720" -> (own.filter { com.sneha.videotracker.core.DetailsExtractor.isMediaUrl(it.url) }.sortedByDescending { it.height }.let { s -> s.firstOrNull { it.height in 1..720 && !it.isHls } ?: s.firstOrNull { !it.isHls } })?.url ?: d.downloadUrl
             is JSONObject -> dl.optString("jsonFlag").ifBlank { null }?.let { path ->
                 val root = dl.optString("embedded").ifBlank { null }?.let { base.embedded(it) } ?: c.json
                 if (JsonPath.select(root, path).firstOrNull() == true) d.downloadUrl else null
@@ -170,7 +170,16 @@ object PluginEngine {
             publishedAt = published, durationSeconds = dur,
             performers = list("performers", d.performers), tags = list("tags", d.tags),
             streams = streams, downloadUrl = download,
+            playerEmbed = playerEmbed(p, doc) ?: d.playerEmbed,
         )
+    }
+
+    /** The player iframe named by details.player.embedSelector: first match that isn't an ad. */
+    internal fun playerEmbed(p: SitePlugin, doc: Document): String? {
+        val sel = p.embedSelector ?: return null
+        return runCatching { doc.select(sel).toList() }.getOrDefault(emptyList())
+            .map { e -> e.absUrl("src").ifBlank { e.absUrl("data-src") } }
+            .firstOrNull { it.startsWith("http") && !com.sneha.videotracker.core.StreamPicker.isAdUrl(it) }
     }
 
     private fun streams(s: JSONObject?, base: RuleContext, doc: Document, html: String): List<Stream> {

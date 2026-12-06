@@ -52,9 +52,9 @@ object BrowserSession {
     fun rootOf(host: String): String = host.removePrefix("www.").split('.').takeLast(2).joinToString(".")
     private fun rootOfUrl(url: String) = rootOf(SourceFetcher.hostOf(url))
 
-    fun save(url: String, cookieHeader: String?, userAgent: String) {
-        if (cookieHeader.isNullOrBlank()) return
-        entries[rootOfUrl(url)] = Entry(cookieHeader, userAgent, System.currentTimeMillis())
+    fun save(url: String, cookieHeader: String?, userAgent: String, allowEmpty: Boolean = false) {
+        if (cookieHeader.isNullOrBlank() && !allowEmpty) return
+        entries[rootOfUrl(url)] = Entry(cookieHeader.orEmpty().ifBlank { entries[rootOfUrl(url)]?.cookies.orEmpty() }, userAgent, System.currentTimeMillis())
         persist()
     }
 

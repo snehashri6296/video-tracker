@@ -295,7 +295,7 @@ class SourceFetcher(
         val streams = found.distinctBy { it.url }
         return d.copy(
             streams = streams,
-            downloadUrl = d.downloadUrl ?: streams.firstOrNull { !it.isHls }?.url,
+            downloadUrl = d.downloadUrl?.takeIf { DetailsExtractor.isMediaUrl(it) } ?: streams.firstOrNull { !it.isHls }?.url,
         )
     }
 

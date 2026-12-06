@@ -34,7 +34,11 @@ data class ResolvedSource(
     val name: String,
 )
 
-data class Stream(val url: String, val label: String, val isHls: Boolean = url.contains(".m3u8")) {
+data class Stream(
+    val url: String, val label: String, val isHls: Boolean = url.contains(".m3u8"),
+    /** For a stream found in a player: the embed page that requested it (sent as Referer / Origin). */
+    val referer: String? = null,
+) {
     /** Rough vertical resolution parsed from the label/URL, used to sort qualities. */
     val height: Int get() =
         Regex("""(\d{3,4})p""").find(label)?.groupValues?.get(1)?.toIntOrNull()
@@ -60,4 +64,6 @@ data class VideoDetails(
     val studio: String? = null,
     /** Iframe / embed page URLs on the video page (not direct media files). */
     val embedUrls: List<String> = emptyList(),
+    /** The page's main player iframe (plugin `details.player.embedSelector`, else the first non-ad iframe), or null. */
+    val playerEmbed: String? = null,
 )

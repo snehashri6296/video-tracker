@@ -90,6 +90,9 @@ Per-plugin state is kept in `filesDir/plugin-state.json`: enabled, source URL an
             // or { "type": "jsonArrayAfter", "marker": "\"sources\":", "where": {"format": "hls"}, "url": "videoUrl", "label": "{quality}p", "hls": true }
             // omitted = generic extraction (<video>, JSON-LD, og:video, .m3u8/.mp4 in scripts)
     "streamOrder": "asIs" | "hlsFirst" | "near720" | "highestFirst",
+    "player": { "embedSelector": ".entry-content iframe[src]",  // players that only start after JavaScript runs: Play loads this iframe in a hidden
+                "preferStreamHost": "cdn\\.example\\.net$",     //   WebView (Referer = the video page), skips ads, picks the longest non-ad HLS (>= minMainSeconds)
+                "minMainSeconds": 120 },                         //   and plays it in the app. All three optional.
     "download": "generic" | "none" | "bestUpTo720" | { "jsonFlag": "video.isDownloadable" }
   },
   "algolia": { … }                     // gamma engine only, see below

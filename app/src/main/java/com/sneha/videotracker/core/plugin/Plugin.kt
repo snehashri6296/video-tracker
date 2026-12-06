@@ -51,6 +51,15 @@ class SitePlugin private constructor(val json: JSONObject) {
     val networkHostPatterns: List<Regex> by lazy { network?.optJSONArray("hosts").strings().map { Regex(it, RegexOption.IGNORE_CASE) } }
     fun coversNetworkHost(host: String) = matchesHost(host) || networkHostPatterns.any { it.containsMatchIn(host.lowercase()) }
 
+    // ---- details.player: how to find the real video in an embedded player that only plays after JavaScript runs ----
+    private val detailsPlayer: JSONObject? get() = details?.optJSONObject("player")
+    /** CSS selector of the player iframe on the video page; the app loads that embed directly (Referer = the video page). */
+    val embedSelector: String? get() = detailsPlayer?.optString("embedSelector")?.ifBlank { null }
+    /** Host regex of the real stream (its CDN); a matching stream beats the others. */
+    val preferStreamHost: String? get() = detailsPlayer?.optString("preferStreamHost")?.ifBlank { null }
+    /** A stream at least this long (seconds) counts as the main video; shorter ones are treated as ads. */
+    val minMainSeconds: Int get() = detailsPlayer?.optInt("minMainSeconds", 120)?.coerceAtLeast(30) ?: 120
+
     val requireItems: Boolean get() = list?.optBoolean("requireItems", false) ?: false
     val studioLookup: Any? get() = list?.opt("studioLookup")
 
@@ -91,8 +100,8 @@ class SitePlugin private constructor(val json: JSONObject) {
             return SitePlugin(o)
         }
 
-        private val regexKeys = setOf("regex", "match", "notMatch", "urlMatch", "keyRegex", "filterRegex", "siteRegex", "clipIdRegex", "langRegex")
-        private val selectorKeys = setOf("sel", "css", "items")
+        private val regexKeys = setOf("preferStreamHost", "regex", "match", "notMatch", "urlMatch", "keyRegex", "filterRegex", "siteRegex", "clipIdRegex", "langRegex")
+        private val selectorKeys = setOf("sel", "css", "items", "embedSelector")
         private fun checkSelector(sel: String, id: String) {
             runCatching { org.jsoup.select.QueryParser.parse(sel) }.getOrElse { throw PluginException("Plugin \"$id\": bad CSS selector \"$sel\"") }
         }

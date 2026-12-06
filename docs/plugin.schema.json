@@ -59,6 +59,10 @@
         "fields": { "type": "object", "additionalProperties": { "$ref": "#/definitions/field" } },
         "streams": { "type": "object", "properties": { "type": { "enum": ["css", "jsonArrayAfter"] } } },
         "streamOrder": { "enum": ["asIs", "hlsFirst", "near720", "highestFirst"] },
+        "player": { "type": "object", "additionalProperties": false, "properties": {
+          "embedSelector": { "type": "string", "description": "CSS selector of the player iframe. Play loads that embed directly (Referer = the video page), skips ads, and plays the real stream in the app" },
+          "preferStreamHost": { "type": "string", "format": "regex", "description": "Host regex of the real stream's CDN; a matching stream is preferred" },
+          "minMainSeconds": { "type": "integer", "minimum": 30, "description": "A stream at least this long (default 120 s) is the main video; shorter ones are ads" } } },
         "download": { "anyOf": [ { "enum": ["generic", "none", "bestUpTo720"] }, { "type": "object", "properties": { "jsonFlag": {"type":"string"}, "embedded": {"type":"string"} } } ] }
       }
     },

@@ -86,8 +86,13 @@ object DetailsExtractor {
             downloadUrl = bestFirst.firstOrNull { !it.isHls && it.height in 1..1080 }?.url ?: bestFirst.firstOrNull { !it.isHls }?.url,
             youTubeId = youTubeId,
             embedUrls = embeds,
+            playerEmbed = mainIframe(doc),
         )
     }
+
+    /** The first iframe that isn't an ad, a YouTube embed or a media file: the page's player. */
+    fun mainIframe(doc: Document): String? = doc.select("iframe[src]").map { it.absUrl("src") }
+        .firstOrNull { it.startsWith("http") && !StreamPicker.isAdUrl(it) && YouTube.videoId(it) == null && !isMediaUrl(it) }
 
     /** True when [url] (or an HTTP Content-Type) is a playable media file, not an HTML player page. */
     fun isMediaUrl(url: String, contentType: String? = null): Boolean {
@@ -104,6 +109,7 @@ object DetailsExtractor {
         val u = url.substringBefore('#').lowercase()
         if (listOf(".vtt", ".srt", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".js", ".css", ".woff").any { it in u }) return false
         if (u.contains(".ts") && !u.contains(".m3u8")) return false
+        if (StreamPicker.isAdUrl(url)) return false
         return isMediaUrl(url)
     }
 
