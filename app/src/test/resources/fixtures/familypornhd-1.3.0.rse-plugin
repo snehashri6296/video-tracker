@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "familypornhd",
   "name": "FamilyPornHD",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "snehashri6296",
-  "description": "Homepage and category listings: title, studio, publish date and video link, plus next-page. Video pages use the watchstreamhd.com player iframe (not ad popups). Pornstars are read from the video page. 1.2.0: the app loads the player iframe directly, skips ads and plays the real stream in the app.",
+  "description": "Homepage and category listings: title, studio, publish date and video link, plus next-page. Video pages use the watchstreamhd.com player iframe (not ad popups). Pornstars are read from the video page. 1.2.0: the app loads the player iframe directly, skips ads and plays the real stream in the app. 1.3.0: thumbnails also read lazy-loaded images (data-src, srcset, noscript) and fall back to the video page image.",
   "hosts": [
     "(^|\\.)familypornhd\\.com$"
   ],
@@ -72,7 +72,26 @@
       },
       "thumbnail": [
         {
-          "sel": "img.wp-post-image, img",
+          "sel": "img.wp-post-image, .entry-featured-media img, img",
+          "attr": [
+            "data-src",
+            "data-lazy-src",
+            "data-original",
+            "src"
+          ],
+          "abs": true
+        },
+        {
+          "sel": "img.wp-post-image, .entry-featured-media img, img",
+          "attr": [
+            "data-srcset",
+            "data-lazy-srcset",
+            "srcset"
+          ],
+          "abs": true
+        },
+        {
+          "sel": "noscript img",
           "attr": [
             "src",
             "data-src"
@@ -80,8 +99,9 @@
           "abs": true
         },
         {
-          "sel": "img",
-          "srcset": true,
+          "sel": "a.g1-frame[style], .entry-featured-media [style]",
+          "attr": "style",
+          "regex": "url\\(['\"]?([^'\")]+)",
           "abs": true
         }
       ],
@@ -122,13 +142,25 @@
           "regex": "^(.*?)(?: - [^-]+)?$"
         }
       ],
-      "thumbnail": {
-        "rule": {
+      "thumbnail": [
+        {
           "sel": "meta[property=og:image]",
           "attr": "content"
         },
-        "fill": true
-      },
+        {
+          "sel": "meta[name=twitter:image]",
+          "attr": "content"
+        },
+        {
+          "sel": ".entry-content img, article img.wp-post-image",
+          "attr": [
+            "data-src",
+            "data-lazy-src",
+            "src"
+          ],
+          "abs": true
+        }
+      ],
       "siteName": {
         "const": "FamilyPornHD"
       },

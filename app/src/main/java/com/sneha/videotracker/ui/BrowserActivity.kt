@@ -31,7 +31,12 @@ import androidx.activity.result.contract.ActivityResultContract
 import com.sneha.videotracker.core.BrowserSession
 import com.sneha.videotracker.core.DetailsExtractor
 import com.sneha.videotracker.core.SourceFetcher
+import com.sneha.videotracker.core.StreamDebug
 import com.sneha.videotracker.core.StreamPicker
+import okhttp3.CookieJar
+import okhttp3.Request
+import java.io.ByteArrayInputStream
+import org.json.JSONObject
 import org.json.JSONTokener
 import java.util.concurrent.Executors
 
@@ -77,6 +82,8 @@ class BrowserActivity : ComponentActivity() {
     private var embedRoots = HashSet<String>()
     private var pageRoot: String? = null
     private var revealed = false
+    private var barWanted = false
+    private var dbg: StreamDebug.Session? = null
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
 
@@ -89,6 +96,7 @@ class BrowserActivity : ComponentActivity() {
         referer = intent.getStringExtra(EXTRA_REFERER)
         preferHost = intent.getStringExtra(EXTRA_PREFER_HOST)?.takeIf { it.isNotBlank() }?.let { runCatching { Regex(it, RegexOption.IGNORE_CASE) }.getOrNull() }
         minMainSec = intent.getIntExtra(EXTRA_MIN_MAIN, 120).toDouble()
+        if (findMode) dbg = StreamDebug.Session(startUrl, referer, minMainSec, intent.getStringExtra(EXTRA_PREFER_HOST)).also { StreamDebug.last = it }
         embedRoots += BrowserSession.rootOf(SourceFetcher.hostOf(startUrl))
         pageRoot = referer?.let { BrowserSession.rootOf(SourceFetcher.hostOf(it)) }
         val dp = resources.displayMetrics.density
@@ -126,16 +134,18 @@ class BrowserActivity : ComponentActivity() {
         }
         val playInApp = Button(this).apply { text = "Play in app"; setOnClickListener { sniffed?.let { returnMedia(it) } } }
         val sendYtdl = Button(this).apply {
-            text = "Send to YTDLnis"
+            text = if (findMode) "YTDLnis" else "Send to YTDLnis"
             setOnClickListener {
                 val u = if (findMode) (bestSoFar()?.url ?: sniffed) else sniffed
                 u?.let { sendToYtdlnis(this@BrowserActivity, it) }
             }
         }
         chooseBtn = Button(this).apply { text = "Choose stream"; setOnClickListener { chooseStream() } }
+        val debugBtn = Button(this).apply { text = "Debug"; setOnClickListener { copyDebug() } }
         sniffBar.addView(sniffLabel)
-        if (findMode) sniffBar.addView(chooseBtn) else sniffBar.addView(playInApp)
-        sniffBar.addView(sendYtdl)
+        if (findMode) {
+            listOf(chooseBtn, debugBtn, sendYtdl).forEach { it.textSize = 12f; it.minWidth = 0; it.minimumWidth = 0; sniffBar.addView(it) }
+        } else { sniffBar.addView(playInApp); sniffBar.addView(sendYtdl) }
         root.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(3)))
         root.addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -155,7 +165,8 @@ class BrowserActivity : ComponentActivity() {
             setPadding(0, px(8), 0, px(16))
         }
         cover.addView(ProgressBar(this)); cover.addView(coverText); cover.addView(hint)
-        cover.addView(Button(this).apply { text = "Show browser"; setOnClickListener { reveal("Pick the video if it needs a tap.") } })
+        cover.addView(Button(this).apply { text = "Show browser"; setOnClickListener { reveal("Press play on the main video if it doesn't start.") } })
+        cover.addView(Button(this).apply { text = "Copy debug info"; setOnClickListener { copyDebug() } })
         cover.addView(Button(this).apply { text = "Cancel"; setOnClickListener { setResult(Activity.RESULT_CANCELED); finish() } })
         frame.addView(cover, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(frame)
@@ -192,7 +203,7 @@ class BrowserActivity : ComponentActivity() {
             }
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url?.toString() ?: return null
-                if (findMode) { onFindRequest(u, request.requestHeaders.orEmpty()); return null }
+                if (findMode) return onFindRequest(request)
                 if (isSniffedMedia(u)) {
                     CookieManager.getInstance().getCookie(u)?.let { BrowserSession.save(u, it, web.settings.userAgentString) }
                     view.post { onSniffed(u) }
@@ -225,7 +236,7 @@ class BrowserActivity : ComponentActivity() {
                 customCallback = null
                 top.visibility = View.VISIBLE
                 web.visibility = View.VISIBLE
-                if (sniffed != null) sniffBar.visibility = View.VISIBLE
+                if (barWanted) sniffBar.visibility = View.VISIBLE
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 hideSystemBars(false)
             }
@@ -253,74 +264,159 @@ class BrowserActivity : ComponentActivity() {
     private val autoplay = object : Runnable {
         var runs = 0
         override fun run() {
-            if (finished || isDestroyed) return
+            // Never click once the user can see and use the page: that pauses or restarts what they are watching
+            if (finished || revealed || isDestroyed) return
             web.evaluateJavascript(AUTOPLAY_JS, null)
-            if (++runs < 40) handler.postDelayed(this, 1500)
+            if (++runs < 30) handler.postDelayed(this, 1500)
         }
     }
 
-    /** Background thread: every media request of the embed passes here. */
-    private fun onFindRequest(url: String, headers: Map<String, String>) {
-        if (finished) return
-        if (!isSniffedMedia(url) || url.substringBefore('?').lowercase().endsWith(".mpd")) return
-        if (StreamPicker.isAdUrl(url)) return
-        val ref = headers["Referer"] ?: headers["referer"]
-        if (StreamPicker.isAdUrl(ref)) return
+    /** A client with no cookie jar of its own, so the cookies we put on a request are exactly the WebView's. */
+    private val rawClient by lazy {
+        SourceFetcher.sharedClient.newBuilder().cookieJar(CookieJar.NO_COOKIES).followRedirects(false).followSslRedirects(false).build()
+    }
+
+    /**
+     * Background thread: every request of the embed passes here. Media requests are recorded with the exact headers the
+     * WebView sent. A playlist is fetched once, here, and the same bytes are handed back to the WebView, so reading its
+     * length never spends a single-use link a second time. Returns that response, or null to let the WebView load normally.
+     */
+    private fun onFindRequest(request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url?.toString() ?: return null
+        if (finished || !isMediaRequest(url)) return null
+        val session = dbg
+        if (StreamPicker.isAdUrl(url)) { session?.reject(url, "ad url pattern"); return null }
+        val hdrs = request.requestHeaders.orEmpty()
+        val ref = hdrs.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+        if (StreamPicker.isAdUrl(ref)) { session?.reject(url, "requested by an ad page (${StreamDebug.short(ref)})"); return null }
         val refRoot = ref?.let { BrowserSession.rootOf(SourceFetcher.hostOf(it)) }
         val onHost = refRoot == null || refRoot in embedRoots || refRoot == pageRoot ||
             BrowserSession.rootOf(SourceFetcher.hostOf(url)) in embedRoots
+        val cookie = CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
+        val sent = LinkedHashMap<String, String>(hdrs).also { m ->
+            if (cookie != null && m.keys.none { it.equals("Cookie", true) }) m["Cookie"] = cookie
+            if (m.keys.none { it.equals("User-Agent", true) }) m["User-Agent"] = web.settings.userAgentString
+        }
         val cand: StreamPicker.Candidate
         synchronized(lock) {
-            if (candidates.any { it.url == url }) return
-            cand = StreamPicker.Candidate(url, seq++, referer = ref, onHost = onHost, masterUrl = variantOf[url])
+            if (candidates.any { it.url == url }) return null
+            cand = StreamPicker.Candidate(url, seq++, referer = ref, onHost = onHost, masterUrl = variantOf[url], headers = sent)
             candidates += cand
-            probing += url
-        }
-        val cm = CookieManager.getInstance()
-        val ua = web.settings.userAgentString
-        val hdr = buildMap {
-            put("User-Agent", ua)
-            put("Referer", ref ?: startUrl)
-            runCatching { java.net.URI(ref ?: startUrl) }.getOrNull()?.let { put("Origin", "${it.scheme}://${it.host}") }
-            cm.getCookie(url)?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+            session?.candidates = candidates.toList()
         }
         handler.post { updateFoundBar() }
+        val isPlaylist = url.lowercase().contains(".m3u8")
+        if (isPlaylist) return proxyPlaylist(request, url, sent)
         executor.execute {
-            val r = runCatching { StreamPicker.probe(SourceFetcher.sharedClient, url, hdr) }.getOrNull()
+            val size = runCatching {
+                StreamPicker.probeFileSize(SourceFetcher.sharedClient, url, sent.filterKeys { !it.equals("Range", true) })
+            }.getOrNull()
             synchronized(lock) {
-                probing -= url
                 val i = candidates.indexOfFirst { it.url == url }
-                if (i >= 0) candidates[i] = candidates[i].copy(
-                    durationSec = r?.durationSec, bytes = r?.bytes, isMaster = r?.isMaster ?: false, probed = true,
-                )
-                // Variant playlists the player asks for next belong to this master
-                r?.variants?.forEach { v -> variantOf[v] = url }
-                candidates.replaceAll { c -> if (c.masterUrl == null && variantOf[c.url] != null) c.copy(masterUrl = variantOf[c.url]) else c }
+                if (i >= 0) candidates[i] = candidates[i].copy(bytes = size, probed = true)
+                session?.candidates = candidates.toList()
             }
             handler.post { updateFoundBar(); evaluate(false) }
         }
+        return null
+    }
+
+    private fun proxyPlaylist(request: WebResourceRequest, url: String, sent: Map<String, String>): WebResourceResponse? {
+        val session = dbg
+        if (!request.method.equals("GET", true)) return null
+        try {
+            val b = Request.Builder().url(url)
+            sent.forEach { (k, v) ->
+                if (!k.equals("Accept-Encoding", true) && !k.equals("Host", true) && !k.equals("Range", true)) b.header(k, v)
+            }
+            rawClient.newCall(b.build()).execute().use { r ->
+                if (r.code != 200) {
+                    session?.notes?.add("playlist ${StreamDebug.short(url)}: HTTP ${r.code} on our copy; the WebView loads it itself, length unknown")
+                    markProbed(url, null)
+                    return null
+                }
+                val body = r.body ?: return null
+                if (body.contentLength() > 3_000_000) { markProbed(url, null); return null }
+                val bytes = body.bytes()
+                val text = String(bytes, Charsets.UTF_8)
+                val info = StreamPicker.parseHls(text, url)
+                if (info == null) { markProbed(url, null); return null }
+                r.headers("Set-Cookie").forEach { CookieManager.getInstance().setCookie(url, it) }
+                applyPlaylist(url, info)
+                val out = LinkedHashMap<String, String>()
+                r.headers.forEach { (k, v) ->
+                    if (!k.equals("Content-Length", true) && !k.equals("Content-Encoding", true) && !k.equals("Transfer-Encoding", true) &&
+                        !k.equals("Set-Cookie", true) && !k.equals("Connection", true)) out[k] = v
+                }
+                if (out.keys.none { it.equals("Access-Control-Allow-Origin", true) }) {
+                    val origin = sent.entries.firstOrNull { it.key.equals("Origin", true) }?.value
+                    out["Access-Control-Allow-Origin"] = origin ?: "*"
+                    if (origin != null) out["Access-Control-Allow-Credentials"] = "true"
+                }
+                val mime = r.header("Content-Type")?.substringBefore(';')?.trim()?.ifBlank { null } ?: "application/vnd.apple.mpegurl"
+                return WebResourceResponse(mime, "utf-8", 200, "OK", out, ByteArrayInputStream(bytes))
+            }
+        } catch (e: Exception) {
+            session?.notes?.add("playlist ${StreamDebug.short(url)}: ${e.javaClass.simpleName}; the WebView loads it itself, length unknown")
+            markProbed(url, null)
+            return null
+        }
+    }
+
+    private fun markProbed(url: String, dur: Double?) {
+        synchronized(lock) {
+            val i = candidates.indexOfFirst { it.url == url }
+            if (i >= 0) candidates[i] = candidates[i].copy(durationSec = dur, probed = true)
+            dbg?.candidates = candidates.toList()
+        }
+        handler.post { updateFoundBar(); evaluate(false) }
+    }
+
+    private fun applyPlaylist(url: String, info: StreamPicker.HlsInfo) {
+        synchronized(lock) {
+            if (info.isMaster) {
+                info.variants.forEach { variantOf[it.url] = url }
+                val i = candidates.indexOfFirst { it.url == url }
+                if (i >= 0) candidates[i] = candidates[i].copy(isMaster = true, probed = true)
+                candidates.replaceAll { c -> if (c.masterUrl == null && variantOf[c.url] != null) c.copy(masterUrl = variantOf[c.url]) else c }
+            } else {
+                val dur = info.durationSec?.takeIf { info.endList }
+                val i = candidates.indexOfFirst { it.url == url }
+                if (i >= 0) candidates[i] = candidates[i].copy(durationSec = dur, audioOnly = info.audioOnly, probed = true)
+                val m = variantOf[url]
+                if (m != null && dur != null && !info.audioOnly) {
+                    val j = candidates.indexOfFirst { it.url == m }
+                    if (j >= 0 && (candidates[j].durationSec ?: 0.0) < dur) candidates[j] = candidates[j].copy(durationSec = dur)
+                }
+            }
+            dbg?.candidates = candidates.toList()
+        }
+        handler.post { updateFoundBar(); evaluate(false) }
     }
 
     private fun snapshot(): List<StreamPicker.Candidate> = synchronized(lock) { candidates.toList() }
 
     private fun bestSoFar(): StreamPicker.Candidate? =
         StreamPicker.choose(snapshot(), preferHost, minMainSec, timedOut = true)
-            ?: snapshot().filterNot { StreamPicker.isAdUrl(it.url) }.maxByOrNull { it.weight }
+            ?: StreamPicker.ranked(snapshot().filterNot { StreamPicker.isAdUrl(it.url) }, minMainSec).firstOrNull()
 
     private fun evaluate(timedOut: Boolean) {
         if (finished) return
         val pick = StreamPicker.choose(snapshot(), preferHost, minMainSec, timedOut) ?: return
-        handoff(pick.url, pick.referer)
+        handoff(pick, if (timedOut) "only non-ad stream after timeout" else "longest non-ad stream")
     }
 
     private fun onFindTimeout() {
         if (finished || isDestroyed) return
-        // Playlists still being read count as unknown, so give them a moment before deciding
         evaluate(true)
-        if (!finished) reveal(
-            if (snapshot().isEmpty()) "No video found yet. Tap play in the page if it shows a button."
-            else "Couldn't tell which stream is the video. Pick one with Choose stream.",
-        )
+        if (finished) return
+        val live = snapshot().filterNot { StreamPicker.isAdUrl(it.url) }
+        reveal(when {
+            live.isEmpty() -> "No video found yet. Press play on the video."
+            live.all { StreamPicker.isKnownShort(it, minMainSec) || it.isTeaser } ->
+                "Only short preview clips so far. Press play on the main video; it will open in the app when its stream starts."
+            else -> "Couldn't tell which stream is the video. Pick one with Choose stream."
+        })
     }
 
     private fun onFindPageFinished(view: WebView) {
@@ -329,49 +425,85 @@ class BrowserActivity : ComponentActivity() {
             if (Regex("(?i)just a moment|attention required|checking your browser|captcha|are you human|verify you are").containsMatchIn(t))
                 reveal("The player is showing a check. Complete it here and the video starts on its own.")
         }
-        view.evaluateJavascript(AUTOPLAY_JS, null)
+        if (!revealed) view.evaluateJavascript(AUTOPLAY_JS, null)
     }
 
+    /** Shows the real page: the cover goes away entirely (so nothing can sit over the player), sound comes on, clicking stops. */
     private fun reveal(message: String) {
+        if (revealed) return
         revealed = true
-        cover.visibility = View.GONE
+        handler.removeCallbacks(autoplay)
+        frame.removeView(cover)
         top.visibility = View.VISIBLE
+        unmute()
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         updateFoundBar()
+    }
+
+    /** The cover phase mutes the player; undo that whenever the user is going to look at it, and again as late players appear. */
+    private fun unmute() {
+        web.evaluateJavascript(UNMUTE_JS, null)
+        handler.postDelayed({ if (!isDestroyed && !finished) web.evaluateJavascript(UNMUTE_JS, null) }, 800)
+        handler.postDelayed({ if (!isDestroyed && !finished) web.evaluateJavascript(UNMUTE_JS, null) }, 3000)
     }
 
     private fun updateFoundBar() {
         val all = snapshot().filterNot { StreamPicker.isAdUrl(it.url) }
         if (all.isEmpty()) return
-        val busy = synchronized(lock) { probing.isNotEmpty() }
-        sniffLabel.text = "${all.size} stream${if (all.size == 1) "" else "s"} found" + if (busy) " · checking…" else ""
-        if (revealed) sniffBar.visibility = View.VISIBLE
-        coverText.text = "Found ${all.size} stream${if (all.size == 1) "" else "s"}, picking the video…"
+        val busy = all.any { !it.probed }
+        sniffLabel.text = "${all.size} found" + if (busy) " · checking…" else ""
+        if (revealed && customView == null) { barWanted = true; sniffBar.visibility = View.VISIBLE }
+        if (!revealed) coverText.text = "Found ${all.size} stream${if (all.size == 1) "" else "s"}, picking the video…"
+    }
+
+    private fun copyDebug() {
+        val s = dbg
+        s?.candidates = snapshot()
+        val text = StreamDebug.report(s, null, com.sneha.videotracker.BuildConfig.VERSION_NAME)
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Video Tracker debug", text))
+        Toast.makeText(this, "Debug info copied", Toast.LENGTH_SHORT).show()
     }
 
     private fun chooseStream() {
-        val all = snapshot().filterNot { StreamPicker.isAdUrl(it.url) }.sortedByDescending { it.weight }
+        val all = StreamPicker.ranked(snapshot().filterNot { StreamPicker.isAdUrl(it.url) || it.audioOnly }, minMainSec)
         if (all.isEmpty()) { Toast.makeText(this, "No streams found yet", Toast.LENGTH_SHORT).show(); return }
         val labels = all.map { c ->
-            val len = c.durationSec?.let { StreamPicker.fmtDuration(it) + if (it < StreamPicker.AD_MAX_SECONDS) " (probably an ad)" else "" }
-                ?: c.bytes?.let { "%.0f MB".format(it / 1_000_000.0) } ?: if (c.probed) "length unknown" else "checking…"
-            val path = runCatching { java.net.URI(c.url) }.getOrNull()?.let { it.host.orEmpty() + it.path.orEmpty().takeLast(36) } ?: c.url.takeLast(48)
-            "$len\n$path"
+            val len = c.durationSec?.let { StreamPicker.fmtDuration(it) } ?: c.bytes?.let { "%.0f MB".format(it / 1_000_000.0) } ?: if (c.probed) "length unknown" else "checking…"
+            val flags = StreamPicker.flags(c, minMainSec).filter { it != "other host" }
+            len + (if (flags.isNotEmpty()) "  (${flags.joinToString(", ")})" else "") + "\n" + StreamDebug.short(c.url, 60)
         }
         android.app.AlertDialog.Builder(this).setTitle("Choose stream")
-            .setItems(labels.toTypedArray()) { _, i -> all[i].let { c -> handoff((c.masterUrl ?: c.url), c.referer) } }
+            .setItems(labels.toTypedArray()) { _, i -> all[i].let { c ->
+                val m = c.masterUrl?.let { mu -> snapshot().firstOrNull { it.url == mu } } ?: c
+                handoff(m, "chosen by you")
+            } }
             .setNegativeButton("Cancel", null).show()
     }
 
-    private fun handoff(mediaUrl: String, mediaReferer: String?) {
+    private fun handoff(c: StreamPicker.Candidate, how: String) {
         if (finished) return
         finished = true
         handler.removeCallbacksAndMessages(null)
+        web.evaluateJavascript(UNMUTE_JS, null)
         val cm = CookieManager.getInstance().also { it.flush() }
         val ua = web.settings.userAgentString
-        val ref = mediaReferer ?: startUrl
-        listOf(mediaUrl, ref, startUrl).distinct().forEach { u -> BrowserSession.save(u, cm.getCookie(u), ua, allowEmpty = true) }
-        setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_MEDIA_URL, mediaUrl).putExtra(EXTRA_REFERER, ref))
+        val ref = c.referer ?: startUrl
+        // The exact request headers the WebView used, with Referer and Origin from the embed filled in if they were missing
+        val headers = LinkedHashMap(c.headers)
+        if (headers.keys.none { it.equals("Referer", true) }) headers["Referer"] = ref
+        if (headers.keys.none { it.equals("Origin", true) }) runCatching { java.net.URI(ref) }.getOrNull()?.let { headers["Origin"] = "${it.scheme}://${it.host}" }
+        if (headers.keys.none { it.equals("User-Agent", true) }) headers["User-Agent"] = ua
+        listOf(c.url, ref, startUrl).distinct().forEach { u -> BrowserSession.save(u, cm.getCookie(u), ua, allowEmpty = true) }
+        // A video-only playlist needs its separate audio playlist; a master playlist already lists its own
+        val audio = if (c.isMaster || c.masterUrl != null) null else snapshot()
+            .filter { it.audioOnly && BrowserSession.rootOf(SourceFetcher.hostOf(it.url)) == BrowserSession.rootOf(SourceFetcher.hostOf(c.url)) }
+            .maxByOrNull { it.seq }?.url
+        dbg?.let { it.chosenUrl = c.url; it.chosenHow = how; it.chosenHeaders = headers; it.audioUrl = audio; it.candidates = snapshot() }
+        val out = Intent().putExtra(EXTRA_MEDIA_URL, c.url).putExtra(EXTRA_REFERER, ref)
+            .putExtra(EXTRA_HEADERS, JSONObject(headers as Map<*, *>).toString())
+        audio?.let { out.putExtra(EXTRA_AUDIO, it) }
+        setResult(Activity.RESULT_OK, out)
         finish()
     }
 
@@ -387,6 +519,7 @@ class BrowserActivity : ComponentActivity() {
         if (sniffed == url) return
         sniffed = url
         sniffLabel.text = "Media found"
+        barWanted = true
         sniffBar.visibility = View.VISIBLE
     }
 
@@ -436,17 +569,34 @@ class BrowserActivity : ComponentActivity() {
         const val EXTRA_REFERER = "referer"
         const val EXTRA_PREFER_HOST = "preferHost"
         const val EXTRA_MIN_MAIN = "minMain"
+        const val EXTRA_HEADERS = "headers"
+        const val EXTRA_AUDIO = "audio"
         const val FIND_TIMEOUT_MS = 20_000L
 
-        /** Mutes, skips ads and presses play inside the embed. Runs repeatedly until the stream is found. */
+        /** Mutes (while the page is covered), skips ads and presses play, but only while nothing is playing yet. */
         private const val AUTOPLAY_JS = """(function(){try{
-document.querySelectorAll('video,audio').forEach(function(v){try{v.muted=true;v.volume=0;}catch(e){}});
+var vs=[].slice.call(document.querySelectorAll('video'));
+vs.forEach(function(v){try{v.muted=true;v.volume=0;}catch(e){}});
 ['.videoAdUiSkipButton','.ytp-ad-skip-button','.jw-skip','.vjs-skip-button','.ima-skip','[class*="skip-ad" i]','[id*="skip-ad" i]','[class*="skipAd" i]'].forEach(function(s){
   document.querySelectorAll(s).forEach(function(b){try{b.click();}catch(e){}});});
-['.jw-icon-display','.vjs-big-play-button','.plyr__control--overlaid','.fp-play','.fp-ui','.play-button','.big-play-button','[aria-label="Play" i]','button.play','.jw-display-icon-container'].forEach(function(s){
+var playing=vs.some(function(v){return !v.paused&&!v.ended&&v.currentTime>0;});
+if(!playing){
+ ['.jw-icon-display','.vjs-big-play-button','.plyr__control--overlaid','.fp-play','.fp-ui','.play-button','.big-play-button','[aria-label="Play" i]','button.play','.jw-display-icon-container'].forEach(function(s){
   document.querySelectorAll(s).forEach(function(b){try{b.click();}catch(e){}});});
-document.querySelectorAll('video').forEach(function(v){try{if(v.paused){var p=v.play();if(p&&p.catch)p.catch(function(){});}}catch(e){}});
+ vs.forEach(function(v){try{if(v.paused){var p=v.play();if(p&&p.catch)p.catch(function(){});}}catch(e){}});
+}
 }catch(e){}})();"""
+
+        /** Sound back on, full volume. */
+        private const val UNMUTE_JS = """(function(){try{document.querySelectorAll('video,audio').forEach(function(v){try{v.muted=false;v.volume=1;}catch(e){}});}catch(e){}})();"""
+
+        /** A request that may be a video: a media file or HLS playlist, not subtitles, images, scripts, segments or DASH. */
+        fun isMediaRequest(url: String): Boolean {
+            val u = url.substringBefore('#').lowercase()
+            if (listOf(".vtt", ".srt", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".js", ".css", ".woff", ".mpd").any { it in u }) return false
+            if (u.contains(".ts") && !u.contains(".m3u8")) return false
+            return DetailsExtractor.isMediaUrl(url)
+        }
         fun clearWebViewCookies() { CookieManager.getInstance().removeAllCookies(null); CookieManager.getInstance().flush() }
         fun isSniffedMedia(url: String): Boolean {
             val u = url.substringBefore('#').lowercase()
@@ -467,10 +617,15 @@ class OpenInBrowser : ActivityResultContract<String, String?>() {
 class FindRequest(val url: String, val referer: String? = null, val preferHost: String? = null, val minMainSec: Int = 120)
 
 /** A media URL chosen in the browser, with the embed page that requested it (the Referer the CDN expects). */
-class FoundStream(val media: String, val referer: String?)
+class FoundStream(val media: String, val referer: String?, val headers: Map<String, String> = emptyMap(), val audioUrl: String? = null)
 
 private fun parseFound(resultCode: Int, intent: Intent?): FoundStream? =
-    if (resultCode == Activity.RESULT_OK) intent?.getStringExtra(BrowserActivity.EXTRA_MEDIA_URL)?.let { FoundStream(it, intent.getStringExtra(BrowserActivity.EXTRA_REFERER)) } else null
+    if (resultCode == Activity.RESULT_OK) intent?.getStringExtra(BrowserActivity.EXTRA_MEDIA_URL)?.let { m ->
+        val headers = runCatching {
+            JSONObject(intent.getStringExtra(BrowserActivity.EXTRA_HEADERS) ?: "{}").let { o -> o.keys().asSequence().associateWith { o.optString(it) } }
+        }.getOrDefault(emptyMap())
+        FoundStream(m, intent.getStringExtra(BrowserActivity.EXTRA_REFERER), headers, intent.getStringExtra(BrowserActivity.EXTRA_AUDIO))
+    } else null
 
 private fun playIntent(context: Context, input: FindRequest, find: Boolean) =
     Intent(context, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, input.url).putExtra(BrowserActivity.EXTRA_PLAY, !find)

@@ -24,6 +24,13 @@ object StreamPicker {
 
     fun isAdUrl(url: String?): Boolean = url != null && AD.containsMatchIn(url.substringBefore('#'))
 
+    /** Teaser / preview / thumbnail-strip markers. Such a stream is never picked automatically and ranks last in the list. */
+    private val TEASER = Regex("""(?i)(?:^|[/_.?=&-])(?:previews?|teasers?|trailers?|samples?|thumbs?|thumbnails?|sprites?|snippets?|shorts?|clips?|gif)(?:[/_.?=&-]|\d|$)""")
+    fun isTeaserUrl(url: String?): Boolean = url != null && TEASER.containsMatchIn(url.substringBefore('#').substringBefore('?'))
+
+    /** An MP4 smaller than this, with no length known, is a teaser or short clip. */
+    const val SMALL_FILE_BYTES = 10_000_000L
+
     data class Candidate(
         val url: String,
         val seq: Int,
@@ -38,7 +45,12 @@ object StreamPicker {
         /** Requested by the embed's own page or its CDN (Referer unknown, or on the embed / video-page host). */
         val onHost: Boolean = true,
         val probed: Boolean = false,
+        /** Exact headers the WebView sent with this request (replayed by the app's player). */
+        val headers: Map<String, String> = emptyMap(),
+        /** An audio-only rendition (separate playlist), merged with the video when the video playlist has no audio. */
+        val audioOnly: Boolean = false,
     ) {
+        val isTeaser: Boolean get() = isTeaserUrl(url)
         val isHls: Boolean get() = url.substringBefore('?').lowercase().endsWith(".m3u8") || url.lowercase().contains(".m3u8")
         /** Comparable size of the video: seconds, or an estimate from a file size at ~3 Mbit/s. */
         val weight: Double get() = durationSec ?: bytes?.let { it / 400_000.0 } ?: 0.0
@@ -47,11 +59,13 @@ object StreamPicker {
 
     /**
      * The main video, or null while there isn't a confident answer.
-     * Confident = a non-ad stream of at least [minMainSec] (preferring [preferHost], on-host requests, then the longest,
-     * then the one requested last, which is the one after any ad). With [timedOut], the only remaining non-ad stream is taken too.
+     * Confident = a non-ad, non-teaser stream of at least [minMainSec] (preferring [preferHost], on-host requests, then the
+     * longest, then the one requested last, which is the one after any ad). With [timedOut], the only remaining stream
+     * whose length is unknown (or at least [minMainSec]) is taken too. A stream with a known length under [minMainSec],
+     * a teaser-named one, and a small file are never auto-picked.
      */
     fun choose(all: List<Candidate>, preferHost: Regex? = null, minMainSec: Double = DEFAULT_MIN_MAIN_SECONDS, timedOut: Boolean = false): Candidate? {
-        val live = all.filterNot { isAdUrl(it.url) }.distinctBy { it.url }
+        val live = all.filterNot { isAdUrl(it.url) || it.audioOnly || it.isTeaser }.distinctBy { it.url }
         fun masterOf(c: Candidate): Candidate = c.masterUrl?.let { m -> live.firstOrNull { it.url == m } } ?: c
         fun preferred(pool: List<Candidate>): List<Candidate> {
             val onHost = pool.filter { it.onHost }.ifEmpty { pool }
@@ -63,15 +77,36 @@ object StreamPicker {
             return masterOf(best)
         }
         if (!timedOut) return null
-        val maybe = live.filter { (it.durationSec ?: Double.MAX_VALUE) >= AD_MAX_SECONDS }.map(::masterOf).distinctBy { it.url }
+        val maybe = live.map(::masterOf).distinctBy { it.url }.filterNot { isKnownShort(it, minMainSec) }
         val pool = maybe.filter { it.isHls }.ifEmpty { maybe }
         if (pool.size == 1) return pool.first()
         return preferred(pool).takeIf { it.size == 1 }?.first()
     }
 
+    /** True when the stream's own length (or, for a file of unknown length, its size) says it is a clip, not the main video. */
+    fun isKnownShort(c: Candidate, minMainSec: Double = DEFAULT_MIN_MAIN_SECONDS): Boolean =
+        (c.durationSec != null && c.durationSec < minMainSec) || (c.durationSec == null && c.bytes != null && c.bytes < SMALL_FILE_BYTES)
+
+    /** Why a candidate is flagged or rejected, for the list and the debug copy. Empty = nothing against it. */
+    fun flags(c: Candidate, minMainSec: Double = DEFAULT_MIN_MAIN_SECONDS): List<String> = buildList {
+        if (isAdUrl(c.url)) add("ad url")
+        if (isAdUrl(c.referer)) add("ad referer")
+        if (c.isTeaser) add("teaser/preview name")
+        if (c.audioOnly) add("audio only")
+        if (c.durationSec != null && c.durationSec < AD_MAX_SECONDS) add("under ${AD_MAX_SECONDS.toInt()}s (ad?)")
+        else if (isKnownShort(c, minMainSec)) add(if (c.durationSec != null) "shorter than ${minMainSec.toInt()}s" else "small file")
+        if (!c.onHost) add("other host")
+    }
+
+    /** Candidates in the order the Choose list shows them: likely video first, teasers, ads and short clips last. */
+    fun ranked(all: List<Candidate>, minMainSec: Double = DEFAULT_MIN_MAIN_SECONDS): List<Candidate> =
+        all.sortedWith(compareBy<Candidate>(
+            { if (isAdUrl(it.url) || isAdUrl(it.referer)) 3 else if (it.isTeaser) 2 else if (it.audioOnly) 2 else if (isKnownShort(it, minMainSec)) 1 else 0 },
+        ).thenByDescending { it.weight }.thenByDescending { it.seq })
+
     // ---- HLS ----
     data class Variant(val url: String, val bandwidth: Long)
-    data class HlsInfo(val isMaster: Boolean, val variants: List<Variant>, val durationSec: Double?, val endList: Boolean)
+    data class HlsInfo(val isMaster: Boolean, val variants: List<Variant>, val durationSec: Double?, val endList: Boolean, val audioOnly: Boolean = false, val audioRenditions: Int = 0)
 
     /** Parses a playlist: master (variants) or media (sum of #EXTINF). Null when [text] isn't an HLS playlist. */
     fun parseHls(text: String, baseUrl: String): HlsInfo? {
@@ -89,39 +124,34 @@ object StreamPicker {
                 }
                 i++
             }
-            return HlsInfo(true, vs, null, false)
+            val audio = lines.count { it.startsWith("#EXT-X-MEDIA") && it.contains("TYPE=AUDIO") && it.contains("URI=") }
+            return HlsInfo(true, vs, null, false, audioRenditions = audio)
         }
         val total = lines.filter { it.startsWith("#EXTINF:") }
             .sumOf { Regex("""#EXTINF:\s*([0-9]*\.?[0-9]+)""").find(it)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0 }
         val hasSegs = lines.any { it.startsWith("#EXTINF:") }
-        return HlsInfo(false, emptyList(), if (hasSegs) total else null, lines.any { it.startsWith("#EXT-X-ENDLIST") })
+        val firstSeg = lines.firstOrNull { it.isNotEmpty() && !it.startsWith("#") }?.substringBefore('?')?.lowercase().orEmpty()
+        val audioOnly = Regex("""\.(aac|m4a|mp3|ac3|eac3|opus)$""").containsMatchIn(firstSeg)
+        val vod = lines.any { it.startsWith("#EXT-X-ENDLIST") || it.startsWith("#EXT-X-PLAYLIST-TYPE:VOD") }
+        return HlsInfo(false, emptyList(), if (hasSegs) total else null, vod, audioOnly)
     }
 
-    data class Probe(val isMaster: Boolean, val durationSec: Double?, val bytes: Long?, val variants: List<String>)
-
-    /** Reads a candidate: the playlist (and its best variant when it is a master) or an MP4's size. Null if unreachable. Blocking. */
-    fun probe(client: OkHttpClient, url: String, headers: Map<String, String>): Probe? {
-        fun get(u: String, range: Boolean = false): Pair<String, Long?>? = runCatching {
-            val b = Request.Builder().url(u)
+    /**
+     * Size of a media FILE (not a playlist) from a HEAD request, or a one-byte Range request when HEAD isn't allowed.
+     * Playlists are deliberately never fetched here: their links may be single-use, so their length is read from the
+     * response the WebView itself received. Null when unsure. Blocking.
+     */
+    fun probeFileSize(client: OkHttpClient, url: String, headers: Map<String, String>): Long? {
+        fun call(head: Boolean): Long? = runCatching {
+            val b = Request.Builder().url(url)
             headers.forEach { (k, v) -> b.header(k, v) }
-            if (range) b.header("Range", "bytes=0-0")
+            if (head) b.head() else b.header("Range", "bytes=0-0")
             client.newCall(b.build()).execute().use { r ->
                 if (!r.isSuccessful) return@use null
-                val total = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
-                val body = if (range) "" else r.body?.source()?.let { s -> s.request(2_000_000); s.buffer.clone().readUtf8() } ?: ""
-                body to (total ?: r.body?.contentLength()?.takeIf { it > 0 && !range })
+                r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: r.header("Content-Length")?.toLongOrNull()?.takeIf { head && it > 0 }
             }
         }.getOrNull()
-        if (!url.lowercase().contains(".m3u8")) {
-            val (_, total) = get(url, range = true) ?: return null
-            return Probe(false, null, total, emptyList())
-        }
-        val (text, _) = get(url) ?: return null
-        val info = parseHls(text, url) ?: return null
-        if (!info.isMaster) return Probe(false, info.durationSec, null, emptyList())
-        val best = info.variants.maxByOrNull { it.bandwidth } ?: return Probe(true, null, null, emptyList())
-        val dur = get(best.url)?.first?.let { parseHls(it, best.url)?.durationSec }
-        return Probe(true, dur, null, info.variants.map { it.url })
+        return call(head = true) ?: call(head = false)
     }
 
     fun fmtDuration(sec: Double?): String {

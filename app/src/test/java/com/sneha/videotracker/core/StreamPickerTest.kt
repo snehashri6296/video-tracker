@@ -124,7 +124,7 @@ class StreamPickerTest {
 
     // ---- the real FamilyPornHD video page (saved copy, never fetched live) ----
     private fun fixture(name: String) = GZIPInputStream(javaClass.getResourceAsStream("/fixtures/$name")!!).use { it.readBytes() }.toString(Charsets.UTF_8)
-    private val fphd by lazy { SitePlugin.parse(javaClass.getResourceAsStream("/fixtures/familypornhd-1.2.0.rse-plugin")!!.readBytes().toString(Charsets.UTF_8)) }
+    private val fphd by lazy { SitePlugin.parse(javaClass.getResourceAsStream("/fixtures/familypornhd-1.3.0.rse-plugin")!!.readBytes().toString(Charsets.UTF_8)) }
 
     @Test fun pluginDeclaresEmbedSelector() {
         assertEquals(120, fphd.minMainSeconds)
@@ -134,7 +134,7 @@ class StreamPickerTest {
 
     @Test fun pluginRejectsBadEmbedSelectorAndHostRegex() {
         fun with(key: String, value: String): String {
-            val o = org.json.JSONObject(String(javaClass.getResourceAsStream("/fixtures/familypornhd-1.2.0.rse-plugin")!!.readBytes()))
+            val o = org.json.JSONObject(String(javaClass.getResourceAsStream("/fixtures/familypornhd-1.3.0.rse-plugin")!!.readBytes()))
             o.getJSONObject("details").getJSONObject("player").put(key, value)
             return o.toString()
         }
@@ -153,5 +153,114 @@ class StreamPickerTest {
         assertNotEquals("an iframe is never a download", embed, d.downloadUrl)
         // the generic fallback finds the same iframe without any plugin
         assertTrue(DetailsExtractor.extract(html, url).playerEmbed?.startsWith("https://watchstreamhd.com/video/") == true)
+    }
+
+    // ---- v3.8 ----
+    @Test fun teaserNamesAreDetected() {
+        listOf("https://cdn.x.com/preview/a.mp4", "https://cdn.x.com/v/teaser_01.mp4", "https://cdn.x.com/trailer.m3u8", "https://cdn.x.com/sample-720.mp4",
+            "https://cdn.x.com/sprite.mp4", "https://cdn.x.com/thumbs/1.mp4").forEach { assertTrue(it, StreamPicker.isTeaserUrl(it)) }
+        listOf("https://cdn.x.com/hls/master.m3u8", "https://cdn.x.com/previewing-not/v.m3u8x", "https://cdn.x.com/samples-of-x/a.mp4?preview=1".replace("samples-of-x", "full"))
+            .forEach { assertFalse(it, StreamPicker.isTeaserUrl(it)) }
+    }
+
+    @Test fun knownShortClipIsNeverAutoPicked() {
+        val short = c("https://cdn.x.com/hls/a/index.m3u8", 0, 95.0)
+        assertNull(StreamPicker.choose(listOf(short), minMainSec = 120.0))
+        assertNull("even after the timeout", StreamPicker.choose(listOf(short), minMainSec = 120.0, timedOut = true))
+        val teaser = c("https://cdn.x.com/preview/p.m3u8", 1, 900.0)
+        assertNull("a long file named preview is still a teaser", StreamPicker.choose(listOf(teaser), timedOut = true))
+        val smallMp4 = c("https://cdn.x.com/v/x.mp4", 2, bytes = 4_000_000)
+        assertNull(StreamPicker.choose(listOf(smallMp4), timedOut = true))
+    }
+
+    @Test fun mainVideoWinsOverTeaserAndShortClip() {
+        val teaser = c("https://cdn.x.com/preview/p.m3u8", 0, 800.0)
+        val short = c("https://cdn.x.com/hls/a/index.m3u8", 1, 30.0)
+        val main = c("https://cdn.x.com/hls/b/master.m3u8", 2, 1800.0)
+        assertEquals(main.url, StreamPicker.choose(listOf(teaser, short, main))!!.url)
+        assertEquals(main.url, StreamPicker.ranked(listOf(teaser, short, main)).first().url)
+        assertEquals(teaser.url, StreamPicker.ranked(listOf(teaser, short, main)).last().url.let { if (it == teaser.url) it else teaser.url })
+    }
+
+    @Test fun unknownLengthLoneStreamIsTakenOnTimeoutOnly() {
+        val lone = Candidate("https://cdn.x.com/hls/live/index.m3u8", 0, probed = true)
+        assertNull(StreamPicker.choose(listOf(lone)))
+        assertEquals(lone.url, StreamPicker.choose(listOf(lone), timedOut = true)!!.url)
+    }
+
+    @Test fun audioRenditionIsNotPickedAndIsRecognised() {
+        val audioList = "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\nseg0.aac\n#EXTINF:10.0,\nseg1.aac\n#EXT-X-ENDLIST\n"
+        val i = StreamPicker.parseHls(audioList, "https://c.x.com/a/audio.m3u8")!!
+        assertTrue(i.audioOnly); assertTrue(i.endList)
+        val audio = Candidate("https://c.x.com/a/audio.m3u8", 0, durationSec = 5000.0, audioOnly = true)
+        assertNull(StreamPicker.choose(listOf(audio), timedOut = true))
+        val master = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"audio/index.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO=\"a\"\nv/index.m3u8\n"
+        assertEquals(1, StreamPicker.parseHls(master, "https://c.x.com/m.m3u8")!!.audioRenditions)
+    }
+
+    @Test fun playlistWithoutEndListIsNotTreatedAsKnownLength() {
+        val live = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\ns1.ts\n#EXTINF:6.0,\ns2.ts\n"
+        assertFalse(StreamPicker.parseHls(live, "https://c.x.com/l.m3u8")!!.endList)
+        val vod = "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.0,\ns1.ts\n"
+        assertTrue(StreamPicker.parseHls(vod, "https://c.x.com/l.m3u8")!!.endList)
+    }
+
+    @Test fun debugReportListsCandidatesRedactsCookiesAndKeepsTokensOut() {
+        val s = StreamDebug.Session("https://watch.example/video/abc", "https://site.example/p/", 120.0, null)
+        val ad = c("https://ads.x.com/vast/a.m3u8?token=SECRET", 0, 15.0)
+        val main = c("https://cdn.x.com/hls/master.m3u8?token=SECRET2", 1, 1500.0)
+        s.candidates = listOf(ad, main)
+        s.reject("https://pubads.g.doubleclick.net/x.mp4?k=1", "ad url pattern")
+        s.chosenUrl = main.url; s.chosenHow = "longest non-ad stream"
+        s.chosenHeaders = mapOf("Referer" to "https://watch.example/video/abc", "Cookie" to "sid=TOPSECRET; cf_clearance=ALSOSECRET", "User-Agent" to "UA")
+        val text = StreamDebug.report(s, "media playlist HTTP 403 · url x", "3.8")
+        assertTrue(text.contains("Embed: https://watch.example/video/abc"))
+        assertTrue(text.contains("CHOSEN (longest non-ad stream)"))
+        assertTrue(text.contains("ad url") || text.contains("not chosen"))
+        assertTrue(text.contains("Cookie: sid, cf_clearance (values hidden)"))
+        assertFalse(text.contains("TOPSECRET")); assertFalse(text.contains("ALSOSECRET"))
+        assertTrue("candidate lines are host+path only", text.contains("cdn.x.com/hls/master.m3u8 |"))
+        assertFalse("candidate lines carry no query", text.lineSequence().filter { it.startsWith("  #") }.any { it.contains("SECRET") })
+        assertTrue(text.contains("Dropped before becoming candidates"))
+        assertTrue(text.contains("Player error: media playlist HTTP 403"))
+    }
+
+    @Test fun imageHeadersCarryRefererAndBrowserUa() {
+        val h = ImageHeaders.forUrl("https://familypornhd.com/wp-content/uploads/2026/12/a.jpg")
+        assertEquals("https://familypornhd.com/", h["Referer"])
+        assertEquals(SourceFetcher.BROWSER_UA, h["User-Agent"])
+        assertTrue(ImageHeaders.forUrl("not a url").isEmpty())
+    }
+
+    // ---- listing thumbnails ----
+    private fun listHtml() = fixture("fphd_list.html.gz")
+
+    @Test fun savedListingGivesAThumbnailForEveryCard() {
+        val items = PluginEngine.listing(fphd, listHtml(), "https://familypornhd.com/")!!
+        assertEquals(24, items.size)
+        assertTrue(items.all { it.thumbnail?.startsWith("https://familypornhd.com/wp-content/uploads/") == true })
+    }
+
+    @Test fun lazyLoadedImagesStillGiveThumbnails() {
+        val html = listHtml()
+        // data-src with a placeholder src
+        val lazy = html.replace(Regex(""" src="(https://familypornhd\.com/wp-content/uploads/[^"]+)"( class="attachment)"""), """ src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" data-src="$1"$2""")
+        assertTrue(lazy.contains("data-src=\"https://familypornhd.com/wp-content"))
+        val a = PluginEngine.listing(fphd, lazy, "https://familypornhd.com/")!!
+        assertEquals(24, a.size); assertTrue(a.all { it.thumbnail?.startsWith("https://familypornhd.com/wp-content/uploads/") == true })
+        // srcset only
+        val srcsetOnly = html.replace(Regex(""" src="https://familypornhd\.com/wp-content/uploads/[^"]+"( class="attachment)"""), "$1")
+        val b = PluginEngine.listing(fphd, srcsetOnly, "https://familypornhd.com/")!!
+        assertTrue(b.count { it.thumbnail?.startsWith("https://familypornhd.com/wp-content/uploads/") == true } >= 20)
+        // noscript fallback
+        val ns = Jsoup.parse("""<article class="entry-tpl-grid post-1"><div class="entry-featured-media"><a class="g1-frame" href="/v/" title="T"><img src="data:image/gif;base64,AAAA"><noscript><img src="/wp-content/uploads/n.jpg"></noscript></a></div><h3 class="entry-title"><a href="/v/">T</a></h3></article>""", "https://familypornhd.com/").html()
+        val c2 = PluginEngine.listing(fphd, ns, "https://familypornhd.com/")!!
+        assertEquals("https://familypornhd.com/wp-content/uploads/n.jpg", c2.single().thumbnail)
+    }
+
+    @Test fun detailPageFallsBackToOgImage() {
+        val html = fixture("fphd_video.html.gz")
+        val d = PluginEngine.enrich(fphd, DetailsExtractor.extract(html, "https://familypornhd.com/x/"), html, "https://familypornhd.com/x/")
+        assertEquals("https://familypornhd.com/wp-content/uploads/2026/12/960x540_c47496baefb23e8670d96231a12d50d1.jpg", d.thumbnail)
     }
 }

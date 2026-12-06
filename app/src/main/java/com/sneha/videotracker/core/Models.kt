@@ -38,6 +38,10 @@ data class Stream(
     val url: String, val label: String, val isHls: Boolean = url.contains(".m3u8"),
     /** For a stream found in a player: the embed page that requested it (sent as Referer / Origin). */
     val referer: String? = null,
+    /** For a stream found in a player: the exact request headers the browser sent for it (replayed by the player). */
+    val headers: Map<String, String> = emptyMap(),
+    /** A separate audio playlist to play together with a video-only playlist. */
+    val audioUrl: String? = null,
 ) {
     /** Rough vertical resolution parsed from the label/URL, used to sort qualities. */
     val height: Int get() =

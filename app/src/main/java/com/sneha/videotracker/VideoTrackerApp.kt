@@ -8,7 +8,7 @@ import com.sneha.videotracker.data.Repository
 import com.sneha.videotracker.data.TrackerDb
 import java.io.File
 
-class VideoTrackerApp : Application() {
+class VideoTrackerApp : Application(), coil.ImageLoaderFactory {
     /** Site plugins live only in filesDir/plugins; nothing site-specific ships inside the app. */
     val plugins by lazy { PluginManager(File(filesDir, "plugins"), File(filesDir, "plugin-state.json")).also { it.reload() } }
     val repository by lazy {
@@ -20,6 +20,12 @@ class VideoTrackerApp : Application() {
     val settings: android.content.SharedPreferences by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
 
     companion object { const val KEY_DNS = "secure_dns"; const val KEY_DOWNLOADS = "downloads_mode"; const val KEY_THEME = "theme" }
+
+    /** Coil loads thumbnails through the app's own client: browser UA, the site as Referer, saved cookies, Secure DNS. */
+    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        .okHttpClient { com.sneha.videotracker.core.ImageHeaders.client() }
+        .crossfade(true)
+        .build()
 
     override fun onCreate() {
         super.onCreate()

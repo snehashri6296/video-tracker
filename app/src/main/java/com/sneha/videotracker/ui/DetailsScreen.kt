@@ -74,11 +74,11 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     val layout by vm.layout.collectAsStateWithLifecycle()
     var sniffedStream by remember(d) { mutableStateOf<Stream?>(null) }
     val streams = remember(d, sniffedStream) { d?.streams.orEmpty() + listOfNotNull(sniffedStream) }
-    val player = remember(d, sniffedStream) { if (streams.isEmpty()) null else buildPlayer(context, sniffedStream?.referer ?: d?.pageUrl ?: v?.video?.link) }
+    val player = remember(d, sniffedStream) { if (streams.isEmpty()) null else buildPlayer(context, sniffedStream?.referer ?: d?.pageUrl ?: v?.video?.link, sniffedStream) }
     var playerError by remember(d, sniffedStream) { mutableStateOf<String?>(null) }
     fun adopt(found: FoundStream?, label: String) {
         if (found == null) return
-        sniffedStream = Stream(found.media, label, referer = found.referer)
+        sniffedStream = Stream(found.media, label, referer = found.referer, headers = found.headers, audioUrl = found.audioUrl)
         streamIndex = d?.streams?.size ?: 0
         playing = true
     }
@@ -130,7 +130,9 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
         val s = streams.getOrNull(streamIndex) ?: return@LaunchedEffect
         if (!playing) return@LaunchedEffect
         val pos = p.currentPosition
-        p.setMediaItem(MediaItem.Builder().setUri(s.url).apply { if (s.isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build(), pos)
+        val hls = mediaSourceFor(p, s)
+        if (hls != null) p.setMediaSource(hls, pos)
+        else p.setMediaItem(MediaItem.Builder().setUri(s.url).apply { if (s.isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build(), pos)
         p.prepare()
         p.play()
     }
@@ -202,6 +204,20 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Text(it.lineSequence().first(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     CopyErrorButton(it + "\nPage: " + (d?.pageUrl ?: "") + "\nStreams:\n" + streams.joinToString("\n") { s -> s.label + " " + s.url }, "player")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { findRequest()?.let { playInBrowser.launch(it) } }) { Text("Play in browser") }
+                        OutlinedButton(onClick = { sendToYtdlnis(context, streams.getOrNull(streamIndex)?.url ?: d?.pageUrl ?: v?.video?.link ?: return@OutlinedButton) }) { Text("Send to YTDLnis") }
+                        OutlinedButton(onClick = {
+                            val extra = it + "\nStreams: " + streams.joinToString("; ") { s -> s.label + " " + com.sneha.videotracker.core.StreamDebug.short(s.url) }
+                            val report = com.sneha.videotracker.core.StreamDebug.report(
+                                com.sneha.videotracker.core.StreamDebug.last.takeIf { sniffedStream != null }, extra,
+                                com.sneha.videotracker.BuildConfig.VERSION_NAME,
+                            )
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Video Tracker debug", report))
+                            Toast.makeText(context, "Debug info copied", Toast.LENGTH_SHORT).show()
+                        }) { Text("Copy debug info") }
+                    }
                 }
                 if (d != null && !state.loading && streams.isEmpty() && d.youTubeId == null && d.playerEmbed == null && state.error == null) {
                     Spacer(Modifier.height(8.dp))
@@ -335,12 +351,15 @@ private fun openYouTube(context: Context, id: String) {
  * sites' stream links only work for the IP and referrer that requested the page.
  */
 @OptIn(UnstableApi::class)
-fun buildPlayer(context: Context, pageUrl: String? = null): ExoPlayer {
+fun buildPlayer(context: Context, pageUrl: String? = null, stream: Stream? = null): ExoPlayer {
     // The site's plugin can turn the Referer/Origin off or add player headers. Cookies and the WebView's
     // user agent are applied per request by playerClient (so a CDN host only gets its own cookies).
     val plugin = com.sneha.videotracker.core.plugin.Plugins.forUrl(pageUrl)
     val session = com.sneha.videotracker.core.BrowserSession.playbackHeaders(pageUrl)
-    val headers = buildMap {
+    // A stream found in a player replays exactly what the browser sent (minus what must be recomputed per request);
+    // cookies are added per request, for the playlist host and every segment host.
+    val replay = stream?.headers.orEmpty().filterKeys { k -> k.lowercase() !in NOT_REPLAYED && !k.lowercase().startsWith("if-") }
+    val headers = if (replay.isNotEmpty()) replay else buildMap {
         putAll(session)
         pageUrl?.let { runCatching { java.net.URI(it) }.getOrNull() }?.let { u ->
             if (plugin?.playerReferer == false) remove("Referer")
@@ -355,21 +374,52 @@ fun buildPlayer(context: Context, pageUrl: String? = null): ExoPlayer {
     val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(SourceFetcher.playerClient(pageUrl))
         .setUserAgent(ua)
         .setDefaultRequestProperties(headers)
+    val dataFactory = DefaultDataSource.Factory(context, http)
     return ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
-        .build()
+        .setMediaSourceFactory(DefaultMediaSourceFactory(dataFactory))
+        .build().also { dataFactories[it] = dataFactory }
+}
+
+private val NOT_REPLAYED = setOf("host", "content-length", "range", "accept-encoding", "cookie", "connection", "keep-alive", "transfer-encoding", "upgrade", "te")
+private val dataFactories = java.util.Collections.synchronizedMap(java.util.WeakHashMap<ExoPlayer, androidx.media3.datasource.DataSource.Factory>())
+
+/** HLS is always played through an explicit HLS media source (master playlists bring their own audio renditions);
+ *  a video-only playlist found next to a separate audio playlist is merged with it. Null for non-HLS streams. */
+@OptIn(UnstableApi::class)
+internal fun mediaSourceFor(player: ExoPlayer, s: Stream): androidx.media3.exoplayer.source.MediaSource? {
+    if (!s.isHls) return null
+    val f = dataFactories[player] ?: return null
+    fun hls(url: String) = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(f)
+        .createMediaSource(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+    val video = hls(s.url)
+    return s.audioUrl?.let { androidx.media3.exoplayer.source.MergingMediaSource(video, hls(it)) } ?: video
 }
 
 @OptIn(UnstableApi::class)
 private fun describePlaybackError(e: androidx.media3.common.PlaybackException, s: Stream?): String {
     var cause: Throwable? = e.cause
     var http: String? = null
+    var failing: String? = null
+    var parse = false
     while (cause != null) {
-        if (cause is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) { http = "HTTP ${cause.responseCode}"; break }
+        if (cause is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+            http = "HTTP ${cause.responseCode}"; failing = cause.dataSpec.uri.toString(); break
+        }
         if (cause is java.net.UnknownHostException) { http = "can't look up the video server (blocked by your network?)"; break }
+        if (cause is androidx.media3.common.ParserException) parse = true
         cause = cause.cause
     }
-    val stage = if (http != null) "media $http" else "media playback"
+    val part = when {
+        failing == null -> null
+        failing.contains(".m3u8", true) -> "playlist"
+        else -> "segment or file"
+    }
+    val stage = when {
+        http != null && part != null -> "$part $http from ${SourceFetcher.hostOf(failing!!)}"
+        http != null -> "media $http"
+        parse -> "playlist or media not understood"
+        else -> "media playback"
+    }
     return listOfNotNull(stage, e.errorCodeName, s?.label, s?.url?.let { "url $it" }).joinToString(" · ")
 }
 
