@@ -62,6 +62,7 @@ object DetailsExtractor {
 
         val youTubeId = YouTube.videoId(pageUrl)
             ?: doc.select("iframe[src]").firstNotNullOfOrNull { YouTube.videoId(it.absUrl("src")) }
+        val embeds = embedUrls(html, pageUrl)
 
         val title = ld?.optString("name")?.ifBlank { null }
             ?: meta("og:title", "twitter:title")
@@ -84,7 +85,45 @@ object DetailsExtractor {
             streams = play,
             downloadUrl = bestFirst.firstOrNull { !it.isHls && it.height in 1..1080 }?.url ?: bestFirst.firstOrNull { !it.isHls }?.url,
             youTubeId = youTubeId,
+            embedUrls = embeds,
         )
+    }
+
+    /** True when [url] (or an HTTP Content-Type) is a playable media file, not an HTML player page. */
+    fun isMediaUrl(url: String, contentType: String? = null): Boolean {
+        val ct = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        if (ct.startsWith("text/html") || ct == "application/xhtml+xml" || ct == "application/json") return false
+        if (ct.startsWith("video/") || ct == "application/vnd.apple.mpegurl" || ct == "application/x-mpegurl" || ct == "application/dash+xml") return true
+        return MEDIA_EXT.containsMatchIn(url)
+    }
+
+    private val MEDIA_EXT = Regex("""(?i)\.(mp4|m4v|webm|mov|m3u8|mpd)(\?|$)""")
+
+    /** Playable media a WebView request might reveal, excluding captions, images, scripts and HLS segments. */
+    fun isSniffedMedia(url: String): Boolean {
+        val u = url.substringBefore('#').lowercase()
+        if (listOf(".vtt", ".srt", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".js", ".css", ".woff").any { it in u }) return false
+        if (u.contains(".ts") && !u.contains(".m3u8")) return false
+        return isMediaUrl(url)
+    }
+
+
+    /** Iframe / embed / object URLs that are HTML player pages, not already-recognised media files. */
+    fun embedUrls(html: String, pageUrl: String): List<String> {
+        val doc = Jsoup.parse(html, pageUrl)
+        val out = LinkedHashSet<String>()
+        fun add(raw: String?) {
+            val u = raw?.trim()?.ifBlank { null } ?: return
+            val abs = runCatching { URI(pageUrl).resolve(u.replace(" ", "%20")).toString() }.getOrNull() ?: return
+            if (!abs.startsWith("http")) return
+            if (YouTube.videoId(abs) != null) return
+            if (isMediaUrl(abs)) return
+            out += abs
+        }
+        doc.select("iframe[src], embed[src], object[data]").forEach { add(it.attr("abs:src").ifBlank { it.attr("abs:data") }.ifBlank { it.attr("src").ifBlank { it.attr("data") } }) }
+        // JW Player / video.js style file: "https://...mp4" already goes through the media regex; this catches file: "https://.../embed"
+        Regex("""(?i)(?:file|src|source|embedUrl|embed_url|iframe_url)\s*[:=]\s*["'](https?://[^"']+)["']""").findAll(html).forEach { add(it.groupValues[1]) }
+        return out.toList().take(8)
     }
 
     private fun people(doc: Document, ld: JSONObject?): List<String> {

@@ -87,9 +87,9 @@ data class DownloadInfo(
 data class VideoGroup(val title: String?, val logo: String?, val videos: List<VideoWithSource>)
 
 /** A request to open the visible browser screen; [sourceId] null = adding a new source. */
-data class BrowserRequest(val url: String, val sourceId: Long?, val message: String = "")
+data class BrowserRequest(val url: String, val sourceId: Long?, val message: String = "", val reloadDetails: Boolean = false)
 
-data class DetailsState(val loading: Boolean = true, val details: VideoDetails? = null, val error: String? = null)
+data class DetailsState(val loading: Boolean = true, val details: VideoDetails? = null, val error: String? = null, val needsBrowser: Boolean = false)
 
 private data class Filters(val section: Section, val tab: Int, val source: Long?, val search: SearchFilters, val hideWatched: Boolean)
 
@@ -228,11 +228,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val safe = title.replace(Regex("""[^\w\- ]+"""), "").trim().take(80).ifBlank { "video" }
         val ext = Regex("""\.(mp4|m4v|webm|mov)(\?|$)""", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1) ?: "mp4"
+        val page = video?.video?.link
         val req = android.app.DownloadManager.Request(Uri.parse(url))
             .setTitle(title)
             .setDescription("Video Tracker download")
-            .addRequestHeader("User-Agent", com.sneha.videotracker.core.SourceFetcher.APP_UA)
             .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        val headers = com.sneha.videotracker.core.BrowserSession.playbackHeaders(page, url)
+        (if (headers.containsKey("User-Agent")) headers else headers + ("User-Agent" to com.sneha.videotracker.core.SourceFetcher.APP_UA))
+            .forEach { (k, v) -> req.addRequestHeader(k, v) }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             req.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_MOVIES, "VideoTracker/$safe.$ext")
         } else {
@@ -301,10 +304,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         browserLaunch.tryEmit(url)
     }
 
+    /** Open the visible browser for a video page, then reload details from the captured HTML. */
+    fun openBrowserForDetails(url: String) {
+        pendingBrowser = BrowserRequest(url, openVideoKey.value?.first, reloadDetails = true)
+        browserLaunch.tryEmit(url)
+    }
+
     /** Called when the browser screen closes: [url] is non-null when the user tapped Done (page and cookies were saved). */
     fun onBrowserResult(url: String?) {
         val req = pendingBrowser; pendingBrowser = null
         if (url == null || req == null) return
+        if (req.reloadDetails) { openVideo.value?.let { open(it) }; return }
         if (req.sourceId == null) { messages.tryEmit("Page loaded. Tap Add again to use it."); return }
         viewModelScope.launch {
             refreshing.value = true
@@ -396,8 +406,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val d = repo.details(v.video.link, v.video.title)
                 runCatching { repo.saveDetails(v.video.sourceId, v.video.videoKey, d) }
                 DetailsState(loading = false, details = d)
+            } catch (e: com.sneha.videotracker.core.BrowserNeeded) {
+                DetailsState(loading = false, error = e.message ?: "Couldn't load the video page (detail fetch)", needsBrowser = true)
             } catch (e: Exception) {
-                DetailsState(loading = false, error = e.message ?: "Couldn't load details")
+                DetailsState(loading = false, error = "Couldn't load the video page (detail fetch): ${e.message ?: e.javaClass.simpleName}")
             }
         }
     }

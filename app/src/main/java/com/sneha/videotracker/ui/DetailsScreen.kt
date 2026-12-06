@@ -13,6 +13,7 @@ import android.os.Environment
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -71,19 +72,24 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     var playing by remember(d) { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
     val layout by vm.layout.collectAsStateWithLifecycle()
-    val player = remember(d) { if (d == null || d.streams.isEmpty()) null else buildPlayer(context, d.pageUrl) }
-    var playerError by remember(d) { mutableStateOf<String?>(null) }
+    var sniffedStream by remember(d) { mutableStateOf<Stream?>(null) }
+    val streams = remember(d, sniffedStream) { d?.streams.orEmpty() + listOfNotNull(sniffedStream) }
+    val player = remember(d, sniffedStream) { if (streams.isEmpty()) null else buildPlayer(context, d?.pageUrl ?: v?.video?.link) }
+    var playerError by remember(d, sniffedStream) { mutableStateOf<String?>(null) }
+    val playInBrowser = rememberLauncherForActivityResult(PlayInBrowser()) { media ->
+        if (media != null) { sniffedStream = Stream(media, "From browser"); playing = true }
+    }
     DisposableEffect(player) {
         // If a stream fails, try the next one; after the last, show why
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                val streams = d?.streams.orEmpty()
-                val msg = describePlaybackError(error, streams.getOrNull(streamIndex))
-                if (streamIndex + 1 < streams.size) {
+                val list = streams
+                val msg = describePlaybackError(error, list.getOrNull(streamIndex))
+                if (streamIndex + 1 < list.size) {
                     playerError = "Stream ${streamIndex + 1} failed ($msg), trying the next one…"
                     streamIndex += 1
                 } else {
-                    playerError = "Couldn't play this video: $msg"
+                    playerError = "Couldn't play this video ($msg)"
                 }
             }
             override fun onPlaybackStateChanged(state: Int) {
@@ -105,7 +111,7 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     }
     LaunchedEffect(player, streamIndex, playing) {
         val p = player ?: return@LaunchedEffect
-        val s = d?.streams?.getOrNull(streamIndex) ?: return@LaunchedEffect
+        val s = streams.getOrNull(streamIndex) ?: return@LaunchedEffect
         if (!playing) return@LaunchedEffect
         val pos = p.currentPosition
         p.setMediaItem(MediaItem.Builder().setUri(s.url).apply { if (s.isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build(), pos)
@@ -171,17 +177,21 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 }
                 state.error?.let {
                     Spacer(Modifier.height(8.dp))
-                    Text("Couldn't load details: ${it.lineSequence().first()}", color = MaterialTheme.colorScheme.error)
+                    Text(it.lineSequence().first(), color = MaterialTheme.colorScheme.error)
                     CopyErrorButton(it, d?.pageUrl ?: v?.video?.link ?: "")
+                    if (state.needsBrowser || com.sneha.videotracker.core.BrowserNeeded.isMarked(it)) {
+                        Spacer(Modifier.height(4.dp))
+                        Button(onClick = { vm.openBrowserForDetails(d?.pageUrl ?: v?.video?.link ?: return@Button) }) { Text("Open in browser") }
+                    }
                 }
                 playerError?.let {
                     Spacer(Modifier.height(8.dp))
                     Text(it.lineSequence().first(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    CopyErrorButton(it + "\nPage: " + (d?.pageUrl ?: "") + "\nStreams:\n" + d?.streams?.joinToString("\n") { s -> s.label + " " + s.url }, "player")
+                    CopyErrorButton(it + "\nPage: " + (d?.pageUrl ?: "") + "\nStreams:\n" + streams.joinToString("\n") { s -> s.label + " " + s.url }, "player")
                 }
-                if (d != null && !state.loading && d.streams.isEmpty() && d.youTubeId == null) {
+                if (d != null && !state.loading && streams.isEmpty() && d.youTubeId == null && state.error == null) {
                     Spacer(Modifier.height(8.dp))
-                    Text("No public video stream found on this page. Use Open page to watch it on the site.",
+                    Text("No playable source found on this page.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
@@ -197,18 +207,23 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (d?.youTubeId != null) Button(onClick = { openYouTube(context, d.youTubeId) }) { Text("Play in YouTube") }
-                    if (player != null && !playing) Button(onClick = { playing = true }) { Text(if (d!!.streams.first().label.contains("Trailer", true)) "Play trailer" else "Play") }
+                    if (player != null && !playing) Button(onClick = { playing = true }) { Text(if (streams.first().label.contains("Trailer", true)) "Play trailer" else "Play") }
                     if (downloadsOn) d?.downloadUrl?.let { url ->
-                        OutlinedButton(onClick = { vm.startDownload(url, d.title, v, d.thumbnail) }) { Text(if (d.streams.any { it.label.contains("Trailer", true) }) "Download trailer" else "Download") }
+                        OutlinedButton(onClick = { vm.startDownload(url, d.title, v, d.thumbnail) }) { Text(if (streams.any { it.label.contains("Trailer", true) }) "Download trailer" else "Download") }
                     }
                     (d?.pageUrl ?: v?.video?.link)?.let { page ->
                         OutlinedButton(onClick = { sendToYtdlnis(context, page) }) { Text("Save video") }
                     }
-                    OutlinedButton(onClick = { openBrowser(context, d?.pageUrl ?: v?.video?.link ?: return@OutlinedButton) }) { Text("Open page") }
+                    val page = d?.pageUrl ?: v?.video?.link
+                    if (state.needsBrowser || (d != null && streams.isEmpty() && d.youTubeId == null)) {
+                        OutlinedButton(onClick = { page?.let(vm::openBrowserForDetails) }) { Text("Open in browser") }
+                    }
+                    if (page != null) OutlinedButton(onClick = { playInBrowser.launch(page) }) { Text("Play in browser") }
+                    OutlinedButton(onClick = { openBrowser(context, page ?: return@OutlinedButton) }) { Text("Open page") }
                 }
-                if (d != null && d.streams.size > 1) {
+                if (streams.size > 1) {
                     Spacer(Modifier.height(8.dp))
-                    QualityPicker(d.streams, streamIndex) { streamIndex = it; playing = true }
+                    QualityPicker(streams, streamIndex) { streamIndex = it; playing = true }
                 }
                 d?.performers?.takeIf { it.isNotEmpty() }?.let { Labeled("With", it.joinToString(", ")) }
                 d?.description?.let { Spacer(Modifier.height(12.dp)); Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -306,17 +321,24 @@ private fun openYouTube(context: Context, id: String) {
  */
 @OptIn(UnstableApi::class)
 fun buildPlayer(context: Context, pageUrl: String? = null): ExoPlayer {
-    // The site's plugin can turn the Referer/Origin off or add player headers
+    // The site's plugin can turn the Referer/Origin off or add player headers. Cookies and the WebView's
+    // user agent are applied per request by playerClient (so a CDN host only gets its own cookies).
     val plugin = com.sneha.videotracker.core.plugin.Plugins.forUrl(pageUrl)
+    val session = com.sneha.videotracker.core.BrowserSession.playbackHeaders(pageUrl)
     val headers = buildMap {
+        putAll(session)
         pageUrl?.let { runCatching { java.net.URI(it) }.getOrNull() }?.let { u ->
-            if (plugin?.playerReferer != false) put("Referer", "${u.scheme}://${u.host}/")
-            if (plugin?.playerOrigin != false) put("Origin", "${u.scheme}://${u.host}")
+            if (plugin?.playerReferer == false) remove("Referer")
+            else if ("Referer" !in this) put("Referer", pageUrl)
+            if (plugin?.playerOrigin == false) remove("Origin")
+            else if ("Origin" !in this) put("Origin", "${u.scheme}://${u.host}")
         }
+        remove("Cookie") // host-specific; the interceptor adds the right ones
         plugin?.playerHeaders?.let { putAll(it) }
     }
-    val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(SourceFetcher.sharedClient)
-        .setUserAgent(SourceFetcher.APP_UA)
+    val ua = headers["User-Agent"] ?: session["User-Agent"] ?: SourceFetcher.BROWSER_UA
+    val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(SourceFetcher.playerClient(pageUrl))
+        .setUserAgent(ua)
         .setDefaultRequestProperties(headers)
     return ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
@@ -332,7 +354,8 @@ private fun describePlaybackError(e: androidx.media3.common.PlaybackException, s
         if (cause is java.net.UnknownHostException) { http = "can't look up the video server (blocked by your network?)"; break }
         cause = cause.cause
     }
-    return listOfNotNull(http, e.errorCodeName, s?.label).joinToString(" · ")
+    val stage = if (http != null) "media $http" else "media playback"
+    return listOfNotNull(stage, e.errorCodeName, s?.label, s?.url?.let { "url $it" }).joinToString(" · ")
 }
 
 
@@ -344,7 +367,7 @@ private const val YTDLNIS_SHARE_ACTIVITY = "com.deniscerri.ytdl.receiver.ShareAc
 
 /** Save video: hands the page link straight to YTDLnis, which does the downloading. No checks here.
  *  If YTDLnis isn't installed, says so and falls back to the normal share sheet. */
-private fun sendToYtdlnis(context: Context, url: String) {
+internal fun sendToYtdlnis(context: Context, url: String) {
     fun send() = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, url)

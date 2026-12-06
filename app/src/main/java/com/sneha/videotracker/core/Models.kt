@@ -58,4 +58,6 @@ data class VideoDetails(
     val downloadUrl: String? = null,
     val youTubeId: String? = null,
     val studio: String? = null,
+    /** Iframe / embed page URLs on the video page (not direct media files). */
+    val embedUrls: List<String> = emptyList(),
 )

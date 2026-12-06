@@ -62,6 +62,49 @@ object BrowserSession {
     fun userAgentFor(url: String): String? = entries[rootOfUrl(url)]?.userAgent
     fun hasSession(url: String) = entries.containsKey(rootOfUrl(url))
 
+    /** Cookies the WebView still holds for [url], if the WebView cookie store is available. */
+    fun webViewCookies(url: String): String? = runCatching {
+        android.webkit.CookieManager.getInstance().getCookie(url)
+    }.getOrNull()?.ifBlank { null }
+
+    fun mergeCookies(vararg headers: String?): String? {
+        val m = LinkedHashMap<String, String>()
+        headers.filterNotNull().forEach { h ->
+            h.split(';').forEach { p ->
+                val i = p.indexOf('=')
+                if (i > 0) m[p.substring(0, i).trim()] = p.substring(i + 1).trim()
+            }
+        }
+        return m.entries.joinToString("; ") { "${it.key}=${it.value}" }.ifBlank { null }
+    }
+
+    /**
+     * Headers for a media request: the WebView's user agent, Referer = the video page, Origin, and cookies that
+     * belong to the media host (stored session for that site, plus any the WebView set for this URL).
+     */
+    fun playbackHeaders(pageUrl: String?, mediaUrl: String? = null): Map<String, String> {
+        val page = pageUrl?.takeIf { it.startsWith("http") }
+        val media = mediaUrl?.takeIf { it.startsWith("http") }
+        val ua = listOfNotNull(media, page).firstNotNullOfOrNull { userAgentFor(it) }
+            ?: if (page != null && hasSession(page)) SourceFetcher.BROWSER_UA else SourceFetcher.APP_UA
+        val cookies = when {
+            media != null && page != null && rootOfUrl(media) == rootOfUrl(page) ->
+                mergeCookies(cookieHeader(media), cookieHeader(page), webViewCookies(media), webViewCookies(page))
+            media != null -> mergeCookies(cookieHeader(media), webViewCookies(media))
+            page != null -> mergeCookies(cookieHeader(page), webViewCookies(page))
+            else -> null
+        }
+        val origin = page?.let { runCatching { java.net.URI(it) }.getOrNull() }
+        return buildMap {
+            put("User-Agent", ua)
+            if (page != null) {
+                put("Referer", page)
+                if (origin != null) put("Origin", "${origin.scheme}://${origin.host}")
+            }
+            cookies?.let { put("Cookie", it) }
+        }
+    }
+
     fun clearCookies() {
         entries.clear(); pages.clear(); persist()
     }

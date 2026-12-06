@@ -19,7 +19,7 @@ class SourceFetcher(
 ) {
     private data class Page(val url: String, val body: String, val contentType: String?)
 
-    private fun get(url: String): Page {
+    private fun get(url: String, referer: String? = null): Page {
         // The page the user just loaded in the browser screen is parsed as if it had been fetched
         BrowserSession.pageFor(normalize(url))?.let { return Page(url, it, "text/html") }
         val plugin = Plugins.forUrl(url)
@@ -39,14 +39,20 @@ class SourceFetcher(
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/rss+xml,*/*;q=0.8")
                 .header("Accept-Language", "en-US,en;q=0.9")
                 // Skip the EU cookie-consent interstitial on YouTube pages; plugins can add their own cookies
-                .header("Cookie", "CONSENT=YES+1; SOCS=CAI" + (plugin?.cookies?.let { "; $it" } ?: "") + (BrowserSession.cookieHeader(url)?.let { "; $it" } ?: ""))
+                .header("Cookie", "CONSENT=YES+1; SOCS=CAI" + (plugin?.cookies?.let { "; $it" } ?: "") + (BrowserSession.mergeCookies(BrowserSession.cookieHeader(url), BrowserSession.webViewCookies(url))?.let { "; $it" } ?: ""))
+            if (referer != null) b.header("Referer", referer)
             plugin?.headers?.forEach { (k, v) -> b.header(k, v) }
             val req = b.build()
             // A reset/refused connection is retried with the next User-Agent (some filters only reset non-browser clients)
             (executeWithRetry(req, url, ua, plugin, isLast = i == agents.lastIndex) ?: continue).use { resp ->
                 if (resp.isSuccessful) {
-                    val body = resp.body?.string() ?: throw SourceException("Empty response from ${hostOf(url)}")
                     val finalUrl = resp.request.url.toString()
+                    val ct = resp.header("Content-Type")
+                    // An embed URL that is already a media file: keep the URL, don't download the file
+                    if (DetailsExtractor.isMediaUrl(finalUrl, ct) && ct?.contains("html") != true && !ct.orEmpty().startsWith("text/") && !ct.orEmpty().contains("json") && !ct.orEmpty().contains("xml")) {
+                        return Page(finalUrl, "", ct)
+                    }
+                    val body = resp.body?.string() ?: throw SourceException("Empty response from ${hostOf(url)}")
                     if (BrowserSession.looksLikeChallenge(body)) throw BrowserNeeded(
                         "${hostOf(url)} is asking you to prove you're a person. Open it in the browser.",
                         "Challenge page\nRequested: $url\nLanded on: $finalUrl\nHTTP ${resp.code}, ${body.length} chars\nPage title: ${pageTitle(body)}\nUser-Agent: $ua")
@@ -247,11 +253,60 @@ class SourceFetcher(
             }
             val generic = DetailsExtractor.extract(page.body, page.url)
             val d = plugin?.let { PluginEngine.enrich(it, generic, page.body, page.url) } ?: generic
-            return d.copy(pageUrl = link, title = d.title.ifBlank { fallbackTitle },
+            val filled = d.copy(pageUrl = link, title = d.title.ifBlank { fallbackTitle },
                 studio = d.studio ?: plugin?.let { PluginEngine.studioFromPage(it, page.body, page.url) })
+            return resolvePlayable(filled, page)
+        } catch (e: BrowserNeeded) {
+            throw BrowserNeeded("Couldn't load the video page (detail fetch). ${e.message?.removePrefix(BrowserNeeded.PREFIX) ?: ""}", "detail fetch\n${e.details}")
         } catch (e: IOException) {
-            throw SourceException("Couldn't reach ${hostOf(link)}: ${e.message}")
+            throw SourceException("Couldn't load the video page (detail fetch): ${e.message}", "detail fetch\nCouldn't reach ${hostOf(link)}: ${e.message}")
         }
+    }
+
+    /**
+     * If the page only linked an iframe / embed player (or a "stream" that is really an HTML page), fetch that
+     * document with the same cookies, user agent and Referer, and scan it for real media.
+     */
+    private fun resolvePlayable(d: VideoDetails, page: Page): VideoDetails {
+        val direct = d.streams.filter { DetailsExtractor.isMediaUrl(it.url) }
+        val follow = (d.streams.filterNot { DetailsExtractor.isMediaUrl(it.url) }.map { it.url } + d.embedUrls)
+            .distinct().filter { it.startsWith("http") && !SourceFetcher.samePage(it, d.pageUrl) && !SourceFetcher.samePage(it, page.url) }
+            .take(4)
+        if (direct.isNotEmpty() && follow.isEmpty()) return d.copy(streams = direct)
+        val found = direct.toMutableList()
+        for (embed in follow) {
+            if (found.isNotEmpty()) break
+            val emb = runCatching { fetchEmbed(embed, referer = d.pageUrl) }.getOrNull() ?: continue
+            if (emb.media) {
+                found += Stream(emb.url, "Embed")
+                continue
+            }
+            val inner = DetailsExtractor.extract(emb.body, emb.url)
+            found += inner.streams.filter { DetailsExtractor.isMediaUrl(it.url) }
+            if (found.isEmpty()) {
+                for (e2 in inner.embedUrls.take(2)) {
+                    val inner2 = runCatching { fetchEmbed(e2, referer = emb.url) }.getOrNull() ?: continue
+                    if (inner2.media) { found += Stream(inner2.url, "Embed"); break }
+                    found += DetailsExtractor.extract(inner2.body, inner2.url).streams.filter { DetailsExtractor.isMediaUrl(it.url) }
+                    if (found.isNotEmpty()) break
+                }
+            }
+        }
+        val streams = found.distinctBy { it.url }
+        return d.copy(
+            streams = streams,
+            downloadUrl = d.downloadUrl ?: streams.firstOrNull { !it.isHls }?.url,
+        )
+    }
+
+    private data class EmbedPage(val url: String, val body: String, val media: Boolean)
+
+    /** Fetches an embed/iframe URL. If the response is already a media file, [EmbedPage.media] is true and the body is not read. */
+    private fun fetchEmbed(url: String, referer: String): EmbedPage {
+        // A challenge or 403 on an embed must not fail the whole details page; the caller swallows errors.
+        val page = get(url, referer = referer)
+        if (DetailsExtractor.isMediaUrl(page.url, page.contentType)) return EmbedPage(page.url, "", true)
+        return EmbedPage(page.url, page.body, false)
     }
 
     private fun emptyListing(page: Page): SourceException {
@@ -302,6 +357,19 @@ class SourceFetcher(
             .dns(SecureDns)
             .cookieJar(BrowserSession.jar)
             .build()
+
+        /** A client for the player: same pool as [sharedClient], plus per-request playback headers for [pageUrl]. */
+        fun playerClient(pageUrl: String?): OkHttpClient = sharedClient.newBuilder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val h = BrowserSession.playbackHeaders(pageUrl, req.url.toString())
+                val b = req.newBuilder()
+                h["User-Agent"]?.let { b.header("User-Agent", it) }
+                h["Referer"]?.let { if (req.header("Referer") == null) b.header("Referer", it) }
+                h["Origin"]?.let { if (req.header("Origin") == null) b.header("Origin", it) }
+                BrowserSession.mergeCookies(req.header("Cookie"), h["Cookie"])?.let { b.header("Cookie", it) }
+                chain.proceed(b.build())
+            }.build()
 
         /** Same page ignoring a trailing slash before the query, e.g. /gallery/?x vs /gallery?x. */
         fun samePage(a: String, b: String): Boolean {
