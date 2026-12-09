@@ -6,6 +6,8 @@ import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
 import com.sneha.videotracker.core.plugin.AlgoliaEngine
+import com.sneha.videotracker.core.plugin.BooruEngine
+import com.sneha.videotracker.core.plugin.SiteSearch
 import com.sneha.videotracker.core.plugin.PluginEngine
 import com.sneha.videotracker.core.plugin.Plugins
 import com.sneha.videotracker.core.plugin.SitePlugin
@@ -129,6 +131,11 @@ class SourceFetcher(
         try {
             if (YouTube.isYouTubeHost(url)) return resolveYouTube(url)
             requirePluginIfKnown(url)
+            Plugins.forUrl(url)?.takeIf { it.engine == "booru" }?.let { p ->
+                // Image boards: no page load needed (the list may be behind a captcha); refresh says if the browser is needed
+                val tags = BooruEngine.tagsOf(p, url).filterNot { it.startsWith("-") }
+                return ResolvedSource(SourceType.SCRAPE, BooruEngine.sourceUrl(p, url), p.name + if (tags.isNotEmpty()) ": " + tags.joinToString(" ") else "")
+            }
             val page = get(url)
             if (FeedParser.looksLikeFeed(page.body, page.contentType)) {
                 val feed = FeedParser.parse(page.body, page.url)
@@ -185,7 +192,11 @@ class SourceFetcher(
     fun fetchPage(type: SourceType, fetchUrl: String, cursor: String?, knownStudio: (String) -> String? = { null }): FetchResult =
         fetchPageRaw(type, fetchUrl, cursor).let { r ->
             val p = Plugins.forUrl(fetchUrl)
-            if (type == SourceType.SCRAPE && p?.studioLookup != null) r.copy(items = withStudios(p, r.items, knownStudio)) else r
+            val withStudio = if (type == SourceType.SCRAPE && p?.studioLookup != null) r.copy(items = withStudios(p, r.items, knownStudio)) else r
+            // Image sites: every post is a picture unless it says otherwise, and the safety filter always applies
+            if (p != null && (p.isImageSite || p.tagSearch)) withStudio.copy(items = SafetyFilter.filter(withStudio.items).map {
+                if (it.mediaType != null) it else it.copy(mediaType = MediaTypes.fromUrl(it.fileUrl ?: it.link).let { t -> if (t == MediaTypes.VIDEO) t else MediaTypes.IMAGE })
+            }) else withStudio
         }
 
     /**
@@ -215,7 +226,9 @@ class SourceFetcher(
                 val page = get(fetchUrl)
                 FetchResult(FeedParser.parse(page.body, page.url).items, null)
             }
-            SourceType.SCRAPE -> {
+            SourceType.SCRAPE -> Plugins.forUrl(fetchUrl)?.takeIf { it.engine == "booru" }?.let { p ->
+                BooruEngine.page(p, fetchUrl, cursor) { u -> get(u).body }
+            } ?: run {
                 val page = get(cursor ?: fetchUrl)
                 // Some galleries' "next" on the last page points back to the first page; treat that as the end
                 val next = HtmlScanner.nextPageUrl(page.body, page.url)
@@ -235,6 +248,19 @@ class SourceFetcher(
         }
     } catch (e: IOException) {
         throw SourceException("Couldn't reach ${hostOf(cursor?.takeIf { it.startsWith("http") } ?: fetchUrl)}: ${e.message}")
+    }
+
+    /** Tag / word suggestions from a plugin's search.autocomplete (empty when it has none or the call fails). */
+    fun autocomplete(p: SitePlugin, typed: String): List<SiteSearch.Suggestion> {
+        val url = SiteSearch.autocompleteUrl(p, typed) ?: return emptyList()
+        return runCatching { SiteSearch.parseSuggestions(p, get(url).body) }.getOrDefault(emptyList())
+    }
+
+    /** The full picture / clip of an image-board post found through its HTML list (which only has thumbnails). */
+    fun postMedia(link: String): BooruEngine.PostMedia? {
+        val p = Plugins.forUrl(link) ?: return null
+        val page = get(link)
+        return BooruEngine.postMedia(p, page.body, page.url)
     }
 
     /** Loads the details (and any public playable streams) for one video page. */

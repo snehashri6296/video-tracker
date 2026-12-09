@@ -77,7 +77,9 @@ class Backup(private val dao: TrackerDao, private val logos: LogoStore, private 
                 put(JSONObject().put("sourceId", v.sourceId).put("videoKey", v.videoKey).put("title", v.title).put("link", v.link)
                     .putOpt("thumbnail", v.thumbnail).putOpt("publishedAt", v.publishedAt).put("firstSeenAt", v.firstSeenAt)
                     .put("sortTime", v.sortTime).put("isNew", v.isNew).put("isFavorite", v.isFavorite).put("isWatched", v.isWatched)
-                    .put("watchLater", v.watchLater).putOpt("performers", v.performers).putOpt("tags", v.tags).putOpt("studio", v.studio))
+                    .put("watchLater", v.watchLater).putOpt("performers", v.performers).putOpt("tags", v.tags).putOpt("studio", v.studio)
+                    .putOpt("mediaType", v.mediaType).putOpt("mediaUrl", v.mediaUrl).putOpt("fileUrl", v.fileUrl).putOpt("info", v.info)
+                    .putOpt("aspect", v.aspect?.toDouble()))
             }
         })
         // v2: installed plugin files (with enabled state) and plugin index / store settings
@@ -182,6 +184,9 @@ class Backup(private val dao: TrackerDao, private val logos: LogoStore, private 
                 isFavorite = v.optBoolean("isFavorite"), isWatched = v.optBoolean("isWatched"), watchLater = v.optBoolean("watchLater"),
                 performers = v.optString("performers").ifBlank { null }, tags = v.optString("tags").ifBlank { null },
                 studio = v.optString("studio").ifBlank { null },
+                mediaType = v.optString("mediaType").ifBlank { null }, mediaUrl = v.optString("mediaUrl").ifBlank { null },
+                fileUrl = v.optString("fileUrl").ifBlank { null }, info = v.optString("info").ifBlank { null },
+                aspect = v.optDouble("aspect").takeIf { !it.isNaN() }?.toFloat(),
             )
         }
         videos.chunked(500).forEach { chunk ->

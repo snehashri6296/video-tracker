@@ -65,6 +65,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSources: () -> Unit,
             Label(if (layout.mode == LayoutMode.GRID) "Panel (card) size" else "Panel (thumbnail) size")
             CardSize.entries.forEach { s -> Radio(s.label, layout.size == s) { vm.setLayout(layout.copy(size = s)) } }
             Switch("Hide watched videos", null, layout.hideWatched) { vm.setLayout(layout.copy(hideWatched = it)) }
+            Switch("Endless scroll", "Load the next page automatically at the end of the list. Image sources always do this.", layout.endlessScroll) { vm.setLayout(layout.copy(endlessScroll = it)) }
 
             HorizontalDivider(Modifier.padding(top = 12.dp))
             Group("Network")

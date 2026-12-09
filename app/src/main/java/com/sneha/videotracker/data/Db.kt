@@ -78,7 +78,15 @@ data class VideoEntity(
     val performers: String? = null,
     val tags: String? = null,
     val studio: String? = null,
-)
+    /** v5: image-board posts. "image" | "gif" | "video", null = ordinary video page. */
+    val mediaType: String? = null,
+    val mediaUrl: String? = null,
+    val fileUrl: String? = null,
+    val info: String? = null,
+    val aspect: Float? = null,
+) {
+    val isPicture: Boolean get() = mediaType == "image" || mediaType == "gif"
+}
 
 data class KeyStudio(val videoKey: String, val studio: String)
 
@@ -244,7 +252,7 @@ interface TrackerDao {
     suspend fun deleteNetworkRow(id: Long)
 }
 
-@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class, DownloadEntity::class], version = 4, exportSchema = false)
+@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class, DownloadEntity::class], version = 5, exportSchema = false)
 abstract class TrackerDb : RoomDatabase() {
     abstract fun dao(): TrackerDao
 
@@ -278,7 +286,18 @@ abstract class TrackerDb : RoomDatabase() {
             }
         }
 
+        /** v4 -> v5: image-board posts (media type, picture / original file URLs, info line, aspect ratio). */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `mediaType` TEXT")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `mediaUrl` TEXT")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `fileUrl` TEXT")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `info` TEXT")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `aspect` REAL")
+            }
+        }
+
         fun create(context: Context) =
-            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
     }
 }

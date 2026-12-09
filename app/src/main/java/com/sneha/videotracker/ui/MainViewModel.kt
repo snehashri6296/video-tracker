@@ -89,6 +89,26 @@ data class VideoGroup(val title: String?, val logo: String?, val videos: List<Vi
 /** A request to open the visible browser screen; [sourceId] null = adding a new source. */
 data class BrowserRequest(val url: String, val sourceId: Long?, val message: String = "", val reloadDetails: Boolean = false)
 
+/** Full-screen image viewer: posts from the feed or from the open site search, starting at [startKey]. */
+data class ViewerState(val fromSearch: Boolean, val startKey: String)
+
+/** A search run on a site through its plugin's search block (results are kept in memory, not in the database). */
+data class SiteSearchState(
+    val pluginId: String,
+    val pluginName: String,
+    val placeholder: String,
+    val tags: Boolean,
+    val query: String = "",
+    val url: String? = null,
+    val items: List<VideoWithSource> = emptyList(),
+    val next: String? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val needsBrowser: Boolean = false,
+    val removed: List<String> = emptyList(),
+    val image: Boolean = false,
+)
+
 data class DetailsState(val loading: Boolean = true, val details: VideoDetails? = null, val error: String? = null, val needsBrowser: Boolean = false)
 
 private data class Filters(val section: Section, val tab: Int, val source: Long?, val search: SearchFilters, val hideWatched: Boolean)
@@ -179,16 +199,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val loadingMore = MutableStateFlow(false)
     val loadMoreNote = MutableStateFlow<String?>(null)
 
-    fun loadMore() {
+    fun loadMore(quiet: Boolean = false) {
         if (loadingMore.value) return
         viewModelScope.launch {
             loadingMore.value = true
             try {
                 val scope = loadMoreScope.first()
                 val n = repo.loadMore(scope.map { it.id }) { loadMoreNote.value = it }
-                pruneAfterLoad()
+                // No pruning here: older pages you scrolled to stay until the next refresh
                 val filtered = scope.any { it.studioTerms.isNotEmpty() }
-                messages.tryEmit(when {
+                if (!(quiet && n > 0)) messages.tryEmit(when {
                     n > 0 -> "Loaded $n older video${if (n == 1) "" else "s"}"
                     filtered -> "No matching studios in the next ${Repository.MAX_PAGES_PER_TAP} pages, tap again to keep looking"
                     else -> "No older videos found"
@@ -318,6 +338,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val req = pendingBrowser; pendingBrowser = null
         if (url == null || req == null) return
         if (req.reloadDetails) { openVideo.value?.let { open(it) }; return }
+        if (req.sourceId == null && siteSearch.value?.url == req.url) { runSiteSearch(); return }
         if (req.sourceId == null) { messages.tryEmit("Page loaded. Tap Add again to use it."); return }
         viewModelScope.launch {
             refreshing.value = true
@@ -434,14 +455,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Details ----
     val openVideoKey = MutableStateFlow<Pair<Long, String>?>(null)
+    /** A search result opened in the player (search results aren't in the database). */
+    private val transientVideo = MutableStateFlow<VideoWithSource?>(null)
     val openVideo: StateFlow<VideoWithSource?> =
-        openVideoKey.flatMapLatest { k -> if (k == null) flowOf(null) else repo.video(k.first, k.second) }.state(null)
+        openVideoKey.flatMapLatest { k -> if (k == null) flowOf(null) else if (k.first < 0) transientVideo else repo.video(k.first, k.second) }.state(null)
     val details = MutableStateFlow(DetailsState())
     private var detailsJob: Job? = null
 
     fun open(v: VideoWithSource) {
+        if (v.video.sourceId < 0) transientVideo.value = v
         openVideoKey.value = v.video.sourceId to v.video.videoKey
         detailsJob?.cancel()
+        // Image-board clips (mp4 / webm) whose file the listing gave: play it directly, no page load
+        val direct = v.video.fileUrl?.takeIf { v.video.mediaType == com.sneha.videotracker.core.MediaTypes.VIDEO }
+        if (direct != null) {
+            if (layout.value.watchedMode == com.sneha.videotracker.data.WatchedMode.ON_OPEN && !v.video.isWatched) setWatched(v.video, true)
+            details.value = DetailsState(loading = false, details = VideoDetails(
+                pageUrl = v.video.link, title = v.video.title, thumbnail = v.video.thumbnail,
+                tags = v.video.tags?.split(", ").orEmpty(), siteName = v.sourceName,
+                streams = listOf(com.sneha.videotracker.core.Stream(direct, "Original", referer = v.video.link)), downloadUrl = direct,
+            ))
+            return
+        }
         details.value = DetailsState(loading = true)
         detailsJob = viewModelScope.launch {
             if (layout.value.watchedMode == com.sneha.videotracker.data.WatchedMode.ON_OPEN && !v.video.isWatched) setWatched(v.video, true)
@@ -458,6 +493,150 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeVideo() { detailsJob?.cancel(); openVideoKey.value = null }
+
+    // ---- Image viewer ----
+    val viewer = MutableStateFlow<ViewerState?>(null)
+    fun openViewer(v: VideoWithSource, fromSearch: Boolean) {
+        viewer.value = ViewerState(fromSearch, "${v.video.sourceId}|${v.video.videoKey}")
+        if (layout.value.watchedMode == com.sneha.videotracker.data.WatchedMode.ON_OPEN && !v.video.isWatched && v.video.sourceId >= 0) setWatched(v.video, true)
+    }
+    fun closeViewer() { viewer.value = null }
+
+    /** Full pictures found on post pages, for posts listed with only a thumbnail (HTML list fallback). */
+    val postMedia = MutableStateFlow<Map<String, com.sneha.videotracker.core.plugin.BooruEngine.PostMedia?>>(emptyMap())
+    private val fetcher = com.sneha.videotracker.core.SourceFetcher()
+    fun resolvePostMedia(v: VideoWithSource) {
+        val link = v.video.link
+        if (v.video.mediaUrl != null || postMedia.value.containsKey(link)) return
+        postMedia.value = postMedia.value + (link to null)
+        viewModelScope.launch {
+            val m = withContext(Dispatchers.IO) { runCatching { fetcher.postMedia(link) }.getOrNull() }
+            postMedia.value = postMedia.value + (link to m)
+        }
+    }
+
+    /** Saves a picture to Pictures/VideoTracker with DownloadManager (same cookies / Referer as the app). */
+    fun saveImage(url: String, title: String, page: String?) {
+        val app = getApplication<Application>()
+        val safe = title.replace(Regex("""[^\w\- ]+"""), "").trim().take(80).ifBlank { "image" }
+        val ext = Regex("""\.(jpe?g|png|gif|webp|mp4|webm)(\?|$)""", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1)?.lowercase() ?: "jpg"
+        val req = android.app.DownloadManager.Request(Uri.parse(url)).setTitle("$safe.$ext").setDescription("Video Tracker")
+            .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        val headers = com.sneha.videotracker.core.BrowserSession.playbackHeaders(page, url)
+        (if (headers.containsKey("User-Agent")) headers else headers + ("User-Agent" to com.sneha.videotracker.core.SourceFetcher.APP_UA))
+            .forEach { (k, v) -> req.addRequestHeader(k, v) }
+        if (page != null && !headers.containsKey("Referer")) req.addRequestHeader("Referer", page)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) req.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_PICTURES, "VideoTracker/$safe.$ext")
+        else req.setDestinationInExternalFilesDir(app, android.os.Environment.DIRECTORY_PICTURES, "$safe.$ext")
+        viewModelScope.launch {
+            try { withContext(Dispatchers.IO) { dm.enqueue(req) }; messages.tryEmit("Saving to Pictures/VideoTracker") }
+            catch (e: Exception) { messages.tryEmit("Save failed: ${e.message}") }
+        }
+    }
+
+    // ---- Site search (plugin search block) ----
+    /** The searchable plugin for what's on screen (selected source, the network's sources, or all sources). */
+    val searchPlugin: StateFlow<com.sneha.videotracker.core.plugin.SitePlugin?> by lazy { combine(sources, section, selectedSource, installedPlugins) { list, s, sel, _ ->
+        val scope = when {
+            sel != null -> list.filter { it.id == sel }
+            s is Section.Network -> list.filter { it.networkId == s.id }
+            s == Section.All -> list
+            else -> emptyList()
+        }
+        scope.firstNotNullOfOrNull { src -> com.sneha.videotracker.core.plugin.Plugins.forUrl(src.fetchUrl)?.takeIf { it.search != null } }
+    }.state(null) }
+
+    val siteSearch = MutableStateFlow<SiteSearchState?>(null)
+    val suggestions = MutableStateFlow<List<com.sneha.videotracker.core.plugin.SiteSearch.Suggestion>>(emptyList())
+    private var suggestJob: Job? = null
+    private var searchJob: Job? = null
+
+    fun openSiteSearch(p: com.sneha.videotracker.core.plugin.SitePlugin, query: String = "") {
+        val tags = com.sneha.videotracker.core.plugin.SiteSearch.isTags(p)
+        siteSearch.value = SiteSearchState(p.id, p.name,
+            p.search?.optString("placeholder")?.ifBlank { null } ?: if (tags) "Tags (space-separated, -tag to exclude)" else "Search ${p.name}",
+            tags, query = query, image = p.isImageSite)
+        suggestions.value = emptyList()
+        if (query.isNotBlank()) runSiteSearch()
+    }
+    fun closeSiteSearch() { searchJob?.cancel(); suggestJob?.cancel(); siteSearch.value = null; suggestions.value = emptyList(); if (viewer.value?.fromSearch == true) viewer.value = null }
+
+    private fun searchPluginFor(st: SiteSearchState) = com.sneha.videotracker.core.plugin.Plugins.all().firstOrNull { it.id == st.pluginId }
+
+    fun setSiteQuery(q: String) {
+        val st = siteSearch.value ?: return
+        siteSearch.value = st.copy(query = q)
+        suggestJob?.cancel()
+        val p = searchPluginFor(st) ?: return
+        suggestJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(250)
+            suggestions.value = withContext(Dispatchers.IO) { fetcher.autocomplete(p, q) }
+        }
+    }
+
+    fun pickSuggestion(value: String) {
+        val st = siteSearch.value ?: return
+        val p = searchPluginFor(st) ?: return
+        suggestJob?.cancel(); suggestions.value = emptyList()
+        siteSearch.value = st.copy(query = com.sneha.videotracker.core.plugin.SiteSearch.applySuggestion(p, st.query, value))
+    }
+
+    private fun com.sneha.videotracker.core.FeedItem.asTransient(name: String) = VideoWithSource(
+        VideoEntity(sourceId = -1, videoKey = key, title = title, link = link, thumbnail = thumbnail, publishedAt = publishedAt,
+            firstSeenAt = 0, sortTime = 0, isNew = false, performers = performers.takeIf { it.isNotEmpty() }?.joinToString(", "),
+            tags = tags.takeIf { it.isNotEmpty() }?.joinToString(", "), studio = studio,
+            mediaType = mediaType, mediaUrl = mediaUrl, fileUrl = fileUrl, info = info, aspect = aspect),
+        sourceName = name, networkId = null, networkName = null,
+    )
+
+    fun runSiteSearch() {
+        val st = siteSearch.value ?: return
+        val p = searchPluginFor(st) ?: run { siteSearch.value = st.copy(error = "The ${st.pluginName} plugin is off or removed"); return }
+        val url = com.sneha.videotracker.core.plugin.SiteSearch.buildUrl(p, st.query) ?: return
+        val removed = if (st.tags && p.tagSearch) com.sneha.videotracker.core.SafetyFilter.removedTerms(com.sneha.videotracker.core.plugin.SiteSearch.terms(st.query)) else emptyList()
+        suggestJob?.cancel(); suggestions.value = emptyList(); searchJob?.cancel()
+        siteSearch.value = st.copy(url = url, items = emptyList(), next = null, loading = true, error = null, needsBrowser = false, removed = removed)
+        searchJob = viewModelScope.launch { loadSearchPage(p, url, null) }
+    }
+
+    fun siteSearchMore() {
+        val st = siteSearch.value ?: return
+        if (st.loading || st.next == null || st.url == null) return
+        val p = searchPluginFor(st) ?: return
+        siteSearch.value = st.copy(loading = true)
+        searchJob = viewModelScope.launch { loadSearchPage(p, st.url, st.next) }
+    }
+
+    private suspend fun loadSearchPage(p: com.sneha.videotracker.core.plugin.SitePlugin, url: String, cursor: String?) {
+        try {
+            val r = withContext(Dispatchers.IO) { fetcher.fetchPage(com.sneha.videotracker.core.SourceType.SCRAPE, url, cursor) }
+            val cur = siteSearch.value ?: return
+            if (cur.url != url) return
+            val merged = (cur.items + r.items.map { it.asTransient(p.name) }).distinctBy { it.video.videoKey }
+            siteSearch.value = cur.copy(items = merged, next = r.next, loading = false,
+                image = p.isImageSite || merged.count { it.video.isPicture } * 2 > merged.size)
+        } catch (e: com.sneha.videotracker.core.BrowserNeeded) {
+            siteSearch.value = siteSearch.value?.copy(loading = false, needsBrowser = true, error = e.message)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            siteSearch.value = siteSearch.value?.copy(loading = false, error = Repository.errorText(e))
+        }
+    }
+
+    /** Adds the current search as a tracked source (new posts for these tags show up on refresh). */
+    fun trackSiteSearch() {
+        val st = siteSearch.value ?: return
+        val url = st.url ?: return
+        addSource(url, (section.value as? Section.Network)?.id, onDone = {})
+    }
+
+    // ---- Plugin settings ----
+    fun pluginSettings(id: String): Map<String, String> = pm.settingsOf(id)
+    fun savePluginSettings(id: String, values: Map<String, String>) = viewModelScope.launch(Dispatchers.IO) {
+        pm.setSettings(id, values)
+        messages.tryEmit("Plugin settings saved")
+    }
 
     // ---- Networks ----
     fun saveNetwork(existing: NetworkEntity?, name: String, logo: String?, sourceIds: Set<Long>) = viewModelScope.launch {

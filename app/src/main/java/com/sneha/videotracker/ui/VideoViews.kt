@@ -17,6 +17,8 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -43,7 +45,15 @@ fun VideoCollection(
     onFavorite: (VideoWithSource) -> Unit,
     onWatchLater: (VideoWithSource) -> Unit = {},
     footer: (@Composable () -> Unit)? = null,
+    /** Endless scroll: called when the last cards come into view. */
+    onNearEnd: (() -> Unit)? = null,
 ) {
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val total = groups.sumOf { it.videos.size }
+    if (onNearEnd != null) androidx.compose.runtime.LaunchedEffect(gridState, total) {
+        androidx.compose.runtime.snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { last -> if (total > 0 && last >= gridState.layoutInfo.totalItemsCount - 6) onNearEnd() }
+    }
     val columns = when (layout.mode) {
         LayoutMode.GRID -> GridCells.Adaptive(when (layout.size) { CardSize.SMALL -> 120.dp; CardSize.MEDIUM -> 170.dp; CardSize.LARGE -> 260.dp })
         else -> GridCells.Fixed(1)
@@ -51,6 +61,7 @@ fun VideoCollection(
     val gap = if (layout.mode == LayoutMode.COMPACT) 6.dp else 10.dp
     LazyVerticalGrid(
         columns = columns,
+        state = gridState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(gap),
@@ -213,3 +224,71 @@ private fun isLocalMidnight(t: Long): Boolean {
 private fun startOfToday(): Long = java.util.Calendar.getInstance().apply {
     set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
 }.timeInMillis
+
+
+/**
+ * Image sources: a thumbnail-only staggered grid. Columns follow Settings > Layout: Grid = adaptive by panel size
+ * (small 110 dp, medium 160 dp, large 240 dp), List = 3 / 2 / 1 columns, Compact = 5 / 4 / 3 columns.
+ */
+@Composable
+fun ImageGrid(
+    items: List<VideoWithSource>,
+    layout: LayoutPrefs,
+    empty: String,
+    onOpen: (VideoWithSource) -> Unit,
+    onNearEnd: (() -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
+) {
+    val cells = when (layout.mode) {
+        LayoutMode.GRID -> androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells.Adaptive(when (layout.size) { CardSize.SMALL -> 110.dp; CardSize.MEDIUM -> 160.dp; CardSize.LARGE -> 240.dp })
+        LayoutMode.LIST -> androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells.Fixed(when (layout.size) { CardSize.SMALL -> 3; CardSize.MEDIUM -> 2; CardSize.LARGE -> 1 })
+        LayoutMode.COMPACT -> androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells.Fixed(when (layout.size) { CardSize.SMALL -> 5; CardSize.MEDIUM -> 4; CardSize.LARGE -> 3 })
+    }
+    val state = androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState()
+    if (onNearEnd != null) androidx.compose.runtime.LaunchedEffect(state, items.size) {
+        androidx.compose.runtime.snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { last -> if (items.isNotEmpty() && last >= items.size - 10) onNearEnd() }
+    }
+    val full = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine
+    androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid(
+        columns = cells,
+        state = state,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(6.dp),
+        verticalItemSpacing = 4.dp,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (items.isEmpty()) item(span = full) {
+            Text(empty, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
+        }
+        items(items.size, key = { i -> "${items[i].video.sourceId}|${items[i].video.videoKey}" }) { i ->
+            val v = items[i]
+            ImageTile(v) { onOpen(v) }
+        }
+        if (footer != null) item(span = full, key = "footer") { footer() }
+    }
+}
+
+@Composable
+private fun ImageTile(v: VideoWithSource, onClick: () -> Unit) {
+    var loaded by androidx.compose.runtime.remember(v.video.thumbnail) { androidx.compose.runtime.mutableStateOf<Float?>(null) }
+    val ratio = (v.video.aspect ?: loaded ?: 1f).coerceIn(0.33f, 3f)
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            v.video.thumbnail, contentDescription = v.video.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+            onSuccess = { s -> val d = s.result.drawable; if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) loaded = d.intrinsicWidth.toFloat() / d.intrinsicHeight },
+        )
+        val badge = when (v.video.mediaType) { "video" -> "▶"; "gif" -> "GIF"; else -> null }
+        if (badge != null) Text(
+            badge, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.TopStart).padding(4.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+        )
+        if (v.video.isFavorite) Icon(Icons.Filled.Favorite, "Favourite", tint = Color(0xFFFF5252), modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
+        if (v.video.isWatched) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.25f)))
+    }
+}

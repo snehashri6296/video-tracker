@@ -123,6 +123,19 @@
       "sha256": "99779c8fe7add8e1f54c9db1112bc28e1a3413e98efed31e31a04f4701711e92"
     },
     {
+      "id": "rule34",
+      "name": "Rule34",
+      "version": "1.0.0",
+      "file": "rule34.rse-plugin",
+      "hosts": [
+        "(^|\\.)rule34\\.xxx$"
+      ],
+      "sites": "https://rule34.xxx",
+      "engine": "booru",
+      "description": "Image board: posts in a thumbnail grid with endless scroll, full-screen viewer, tag search with autocomplete. Uses the official API when you add your API key and user ID (Plugins > Rule34 > Settings); otherwise the post list, which may need the in-app browser for the site's captcha. Underage tags are always blocked.",
+      "sha256": "1eebbb8b101bde6e11926b789ec9b2ad4f1976f7a0835f3b6807fe89fe4c8921"
+    },
+    {
       "id": "xhamster",
       "name": "xHamster",
       "version": "1.0.0",

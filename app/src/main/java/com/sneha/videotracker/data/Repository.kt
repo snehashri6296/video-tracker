@@ -220,6 +220,7 @@ class Repository(
         performers = performers.takeIf { it.isNotEmpty() }?.joinToString(", "),
         tags = tags.takeIf { it.isNotEmpty() }?.joinToString(", "),
         studio = studio,
+        mediaType = mediaType, mediaUrl = mediaUrl, fileUrl = fileUrl, info = info, aspect = aspect,
     )
 
     companion object {

@@ -37,6 +37,8 @@ class VideoTrackerApp : Application(), coil.ImageLoaderFactory {
     /** Coil loads thumbnails through the app's own client: browser UA, the site as Referer, saved cookies, Secure DNS. Disk cache is capped. */
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
         .okHttpClient { com.sneha.videotracker.core.ImageHeaders.client() }
+        // Animated GIFs (image boards): ImageDecoder on Android 9+, the bundled GIF decoder before that
+        .components { if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory()) else add(coil.decode.GifDecoder.Factory()) }
         .diskCache {
             DiskCache.Builder()
                 .directory(AppStorage.imageCacheDir(this))

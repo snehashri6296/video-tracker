@@ -59,6 +59,14 @@ class MigrationTest {
         assertTrue(v4.video.isFavorite)
         dao.setStudioIfMissing(1, "k1", "Other.com")
         assertEquals("ActorFabxxx", dao.observeVideos().first().single().video.studio)
+        // v5 columns: image-board posts
+        val v5 = dao.observeVideos().first().single().video
+        assertNull(v5.mediaType); assertNull(v5.mediaUrl); assertNull(v5.fileUrl); assertNull(v5.info); assertNull(v5.aspect)
+        assertFalse(v5.isPicture)
+        dao.insertVideos(listOf(VideoEntity(1, "p9", "Post 9", "https://site.test/p/9", "https://site.test/t9.jpg", null, 2, 2, false,
+            mediaType = "image", mediaUrl = "https://site.test/s9.jpg", fileUrl = "https://site.test/o9.png", info = "Score 3", aspect = 0.75f)))
+        val img = dao.observeVideos().first().first { it.video.videoKey == "p9" }.video
+        assertEquals("https://site.test/o9.png", img.fileUrl); assertEquals(0.75f, img.aspect!!, 0.001f); assertTrue(img.isPicture)
     }
 
     @Test fun studioMatching() {
