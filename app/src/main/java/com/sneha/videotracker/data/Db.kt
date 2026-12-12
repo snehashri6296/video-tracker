@@ -105,11 +105,24 @@ data class VideoWithSource(
     val passesStudioFilter: Boolean get() = studioMatches(video.studio, studioTerms(studioFilter))
 }
 
+/** Where playback stopped, per video (page URL or stream URL), so it resumes there next time. */
+@Entity(tableName = "positions")
+data class PositionEntity(@PrimaryKey val key: String, val positionMs: Long, val durationMs: Long, val updatedAt: Long)
+
 private const val VIDEO_SELECT = """SELECT v.*, s.name AS sourceName, s.networkId AS networkId, n.name AS networkName, s.studioFilter AS studioFilter
     FROM videos v JOIN sources s ON s.id = v.sourceId LEFT JOIN networks n ON n.id = s.networkId"""
 
 @Dao
 interface TrackerDao {
+    @Query("SELECT * FROM positions WHERE `key` = :key")
+    suspend fun position(key: String): PositionEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun savePosition(p: PositionEntity)
+    @Query("DELETE FROM positions WHERE `key` = :key")
+    suspend fun clearPosition(key: String)
+    @Query("DELETE FROM positions WHERE `key` NOT IN (SELECT `key` FROM positions ORDER BY updatedAt DESC LIMIT :keep)")
+    suspend fun trimPositions(keep: Int = 2000)
+
     @Query("SELECT * FROM sources ORDER BY name COLLATE NOCASE")
     fun observeSources(): Flow<List<SourceEntity>>
 
@@ -252,7 +265,7 @@ interface TrackerDao {
     suspend fun deleteNetworkRow(id: Long)
 }
 
-@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class, DownloadEntity::class], version = 5, exportSchema = false)
+@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class, DownloadEntity::class, PositionEntity::class], version = 6, exportSchema = false)
 abstract class TrackerDb : RoomDatabase() {
     abstract fun dao(): TrackerDao
 
@@ -297,7 +310,14 @@ abstract class TrackerDb : RoomDatabase() {
             }
         }
 
+        /** v5 -> v6: resume position per video. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `positions` (`key` TEXT NOT NULL, `positionMs` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`key`))")
+            }
+        }
+
         fun create(context: Context) =
-            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
     }
 }

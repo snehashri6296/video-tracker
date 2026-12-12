@@ -1,0 +1,87 @@
+{
+	"systeminfo": "WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | AVX512_BF16 = 1 | AMX_INT8 = 1 | OPENMP = 1 | REPACK = 1 | ",
+	"model": {
+		"type": "base",
+		"multilingual": true,
+		"vocab": 51865,
+		"audio": {
+			"ctx": 1500,
+			"state": 512,
+			"head": 8,
+			"layer": 6
+		},
+		"text": {
+			"ctx": 448,
+			"state": 512,
+			"head": 8,
+			"layer": 6
+		},
+		"mels": 80,
+		"ftype": 1
+	},
+	"params": {
+		"model": "ggml-base.bin",
+		"language": "auto",
+		"translate": true
+	},
+	"result": {
+		"language": "es"
+	},
+	"transcription": [
+		{
+			"timestamps": {
+				"from": "00:00:00,000",
+				"to": "00:00:05,200"
+			},
+			"offsets": {
+				"from": 0,
+				"to": 5200
+			},
+			"text": " have been due to the expulsion of gussians and some reptiles and which, despite the"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:05,200",
+				"to": "00:00:10,200"
+			},
+			"offsets": {
+				"from": 5200,
+				"to": 10200
+			},
+			"text": " fear that they will inspire them, come natural with repulsion and even with expression as the"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:10,200",
+				"to": "00:00:16,600"
+			},
+			"offsets": {
+				"from": 10200,
+				"to": 16600
+			},
+			"text": " witch of other regions. The Hannaat is considered always and consulted in the cases"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:16,600",
+				"to": "00:00:22,160"
+			},
+			"offsets": {
+				"from": 16600,
+				"to": 22160
+			},
+			"text": " in which it is needed to divine something and its functions are reduced to that, from greater hierarchy"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:22,160",
+				"to": "00:00:25,000"
+			},
+			"offsets": {
+				"from": 22160,
+				"to": 25000
+			},
+			"text": " so that the others are the one with the MACSIL."
+		}
+	]
+}

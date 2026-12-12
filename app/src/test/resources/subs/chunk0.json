@@ -1,0 +1,87 @@
+{
+	"systeminfo": "WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | AVX512_BF16 = 1 | AMX_INT8 = 1 | OPENMP = 1 | REPACK = 1 | ",
+	"model": {
+		"type": "base",
+		"multilingual": true,
+		"vocab": 51865,
+		"audio": {
+			"ctx": 1500,
+			"state": 512,
+			"head": 8,
+			"layer": 6
+		},
+		"text": {
+			"ctx": 448,
+			"state": 512,
+			"head": 8,
+			"layer": 6
+		},
+		"mels": 80,
+		"ftype": 1
+	},
+	"params": {
+		"model": "ggml-base.bin",
+		"language": "auto",
+		"translate": true
+	},
+	"result": {
+		"language": "es"
+	},
+	"transcription": [
+		{
+			"timestamps": {
+				"from": "00:00:00,000",
+				"to": "00:00:05,880"
+			},
+			"offsets": {
+				"from": 0,
+				"to": 5880
+			},
+			"text": " I told him, \"Hamen\" or \"Hetzach\" already \"deceimpeñando desacerdote o adivino,"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:05,880",
+				"to": "00:00:12,280"
+			},
+			"offsets": {
+				"from": 5880,
+				"to": 12280
+			},
+			"text": " consultando el Pedernal en los primitivos tiempos imposteriormente objetos de vidrio\"."
+		},
+		{
+			"timestamps": {
+				"from": "00:00:12,280",
+				"to": "00:00:19,020"
+			},
+			"offsets": {
+				"from": 12280,
+				"to": 19020
+			},
+			"text": " The name desacerdote antiguo \"hacking\", which without the aspiration of the \"H\" also means \"sol\" or \"dia\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:19,020",
+				"to": "00:00:22,680"
+			},
+			"offsets": {
+				"from": 19020,
+				"to": 22680
+			},
+			"text": " is applied currently to the ministers of the Catholic religion,"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:22,680",
+				"to": "00:00:25,000"
+			},
+			"offsets": {
+				"from": 22680,
+				"to": 25000
+			},
+			"text": " having left those other denominations."
+		}
+	]
+}

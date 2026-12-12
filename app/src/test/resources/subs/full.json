@@ -1,0 +1,329 @@
+{
+	"systeminfo": "WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | AVX512_BF16 = 1 | AMX_INT8 = 1 | OPENMP = 1 | REPACK = 1 | ",
+	"model": {
+		"type": "base",
+		"multilingual": true,
+		"vocab": 51865,
+		"audio": {
+			"ctx": 1500,
+			"state": 512,
+			"head": 8,
+			"layer": 6
+		},
+		"text": {
+			"ctx": 448,
+			"state": 512,
+			"head": 8,
+			"layer": 6
+		},
+		"mels": 80,
+		"ftype": 1
+	},
+	"params": {
+		"model": "ggml-base.bin",
+		"language": "auto",
+		"translate": true
+	},
+	"result": {
+		"language": "es"
+	},
+	"transcription": [
+		{
+			"timestamps": {
+				"from": "00:00:00,000",
+				"to": "00:00:03,280"
+			},
+			"offsets": {
+				"from": 0,
+				"to": 3280
+			},
+			"text": " He said \"Hamen\" or \"Headsack\" already,"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:03,280",
+				"to": "00:00:05,840"
+			},
+			"offsets": {
+				"from": 3280,
+				"to": 5840
+			},
+			"text": " \"defeating desacerdote\" or \"Adivino\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:05,840",
+				"to": "00:00:08,840"
+			},
+			"offsets": {
+				"from": 5840,
+				"to": 8840
+			},
+			"text": " \"consulting the Pedernal\" in the primitive times"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:08,840",
+				"to": "00:00:12,140"
+			},
+			"offsets": {
+				"from": 8840,
+				"to": 12140
+			},
+			"text": " and potentially objects of \"Vidro\"."
+		},
+		{
+			"timestamps": {
+				"from": "00:00:12,140",
+				"to": "00:00:15,020"
+			},
+			"offsets": {
+				"from": 12140,
+				"to": 15020
+			},
+			"text": " The name of the desacerdote is \"Hacking\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:15,020",
+				"to": "00:00:18,900"
+			},
+			"offsets": {
+				"from": 15020,
+				"to": 18900
+			},
+			"text": " which without the aspiration of \"H\" also means \"soul\" or \"dia\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:18,900",
+				"to": "00:00:22,580"
+			},
+			"offsets": {
+				"from": 18900,
+				"to": 22580
+			},
+			"text": " is applied currently to the ministers of the Catholic religion,"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:22,580",
+				"to": "00:00:25,480"
+			},
+			"offsets": {
+				"from": 22580,
+				"to": 25480
+			},
+			"text": " having remained those other denominations"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:25,480",
+				"to": "00:00:29,920"
+			},
+			"offsets": {
+				"from": 25480,
+				"to": 29920
+			},
+			"text": " for the success of those who served in the Eccoculcans' altars."
+		},
+		{
+			"timestamps": {
+				"from": "00:00:29,920",
+				"to": "00:00:33,460"
+			},
+			"offsets": {
+				"from": 29920,
+				"to": 33460
+			},
+			"text": " The first is \"Hanath\" or \"Adivino\"."
+		},
+		{
+			"timestamps": {
+				"from": "00:00:33,460",
+				"to": "00:00:35,200"
+			},
+			"offsets": {
+				"from": 33460,
+				"to": 35200
+			},
+			"text": " The second is \"Hamen\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:35,200",
+				"to": "00:00:37,480"
+			},
+			"offsets": {
+				"from": 35200,
+				"to": 37480
+			},
+			"text": " \"Medicine\", \"Maestro de Ceremonia\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:37,480",
+				"to": "00:00:39,620"
+			},
+			"offsets": {
+				"from": 37480,
+				"to": 39620
+			},
+			"text": " \"Director de prácticas gentílicas\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:39,620",
+				"to": "00:00:41,320"
+			},
+			"offsets": {
+				"from": 39620,
+				"to": 41320
+			},
+			"text": " \"Qien como el Hanath\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:41,320",
+				"to": "00:00:44,760"
+			},
+			"offsets": {
+				"from": 41320,
+				"to": 44760
+			},
+			"text": " \"Tiene el uso del Sastun\" or \"Piedra rebeladora\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:44,760",
+				"to": "00:00:48,600"
+			},
+			"offsets": {
+				"from": 44760,
+				"to": 48600
+			},
+			"text": " \"Y el Japullá\" or \"Hchicero\" or \"Tor de los maleficios\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:48,600",
+				"to": "00:00:50,260"
+			},
+			"offsets": {
+				"from": 48600,
+				"to": 50260
+			},
+			"text": " \"Temible for sus malas artes\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:50,260",
+				"to": "00:00:52,520"
+			},
+			"offsets": {
+				"from": 50260,
+				"to": 52520
+			},
+			"text": " \"que dan por resultado la expulsión de gusanos\""
+		},
+		{
+			"timestamps": {
+				"from": "00:00:52,520",
+				"to": "00:00:54,500"
+			},
+			"offsets": {
+				"from": 52520,
+				"to": 54500
+			},
+			"text": " and \"Agun de reptiles\" and \"Alcual\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:54,500",
+				"to": "00:00:56,560"
+			},
+			"offsets": {
+				"from": 54500,
+				"to": 56560
+			},
+			"text": " \"Apesar del temor que les inspira\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:56,560",
+				"to": "00:00:59,840"
+			},
+			"offsets": {
+				"from": 56560,
+				"to": 59840
+			},
+			"text": " \"Venos naturales\", \"Con repulsión\" and \"Agun con desprecio\","
+		},
+		{
+			"timestamps": {
+				"from": "00:00:59,840",
+				"to": "00:01:02,820"
+			},
+			"offsets": {
+				"from": 59840,
+				"to": 62820
+			},
+			"text": " \"Como el brujo de otras regiones\"."
+		},
+		{
+			"timestamps": {
+				"from": "00:01:02,820",
+				"to": "00:01:05,960"
+			},
+			"offsets": {
+				"from": 62820,
+				"to": 65960
+			},
+			"text": " The \"Hanath\" is considered always and consulted"
+		},
+		{
+			"timestamps": {
+				"from": "00:01:05,960",
+				"to": "00:01:08,920"
+			},
+			"offsets": {
+				"from": 65960,
+				"to": 68920
+			},
+			"text": " in the cases in which it is needed to divine something"
+		},
+		{
+			"timestamps": {
+				"from": "00:01:08,920",
+				"to": "00:01:11,200"
+			},
+			"offsets": {
+				"from": 68920,
+				"to": 71200
+			},
+			"text": " and its functions are reduced to that."
+		},
+		{
+			"timestamps": {
+				"from": "00:01:11,200",
+				"to": "00:01:13,220"
+			},
+			"offsets": {
+				"from": 71200,
+				"to": 73220
+			},
+			"text": " The greatest hierarchy that the others"
+		},
+		{
+			"timestamps": {
+				"from": "00:01:13,220",
+				"to": "00:01:15,000"
+			},
+			"offsets": {
+				"from": 73220,
+				"to": 75000
+			},
+			"text": " is the one with the \"Maccil\""
+		}
+	]
+}

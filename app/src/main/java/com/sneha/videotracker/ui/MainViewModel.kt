@@ -313,6 +313,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }.flowOn(Dispatchers.Default).state(emptyMap())
 
     /** Video currently shown in details, used by the player to mark it watched. */
+    private val positionDao by lazy { getApplication<com.sneha.videotracker.VideoTrackerApp>().db.dao() }
+    /** Resume point for a video: (positionMs, durationMs), or null. */
+    suspend fun loadPosition(key: String): Pair<Long, Long>? = runCatching { positionDao.position(key) }.getOrNull()?.let { it.positionMs to it.durationMs }
+    fun savePosition(key: String, positionMs: Long, durationMs: Long) {
+        if (key.isEmpty() || positionMs < 0) return
+        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                // Finished (last 10 s): start from the beginning next time
+                if (durationMs > 0 && positionMs > durationMs - 10_000) positionDao.clearPosition(key)
+                else positionDao.savePosition(com.sneha.videotracker.data.PositionEntity(key, positionMs, durationMs, System.currentTimeMillis()))
+                positionDao.trimPositions()
+            }
+        }
+    }
     fun markOpenWatched() { openVideo.value?.let { if (!it.video.isWatched) setWatched(it.video, true) } }
 
     // ---- Browser fallback ----

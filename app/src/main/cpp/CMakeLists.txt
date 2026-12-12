@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(whisperjni C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
+# Snapdragon 865 (Cortex-A77/A55) and most phones since 2019 have dot-product and fp16; the app checks
+# /proc/cpuinfo for "asimddp" before loading this library, so older CPUs fall back to online only.
+set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
+add_subdirectory(whisper.cpp)
+add_library(whisperjni SHARED whisper_jni.cpp)
+target_link_libraries(whisperjni whisper log)
+target_link_options(whisperjni PRIVATE "-Wl,-z,max-page-size=16384")
