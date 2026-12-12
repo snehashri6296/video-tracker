@@ -68,11 +68,20 @@ class Repository(
     suspend fun loadMore(sourceIds: Collection<Long>, progress: (String) -> Unit = {}): Int = withContext(Dispatchers.IO) {
         var added = 0
         for (s in dao.allSources().filter { it.id in sourceIds }) {
-            val type = SourceType.valueOf(s.type)
-            if (type == SourceType.FEED) continue
+            // One source failing (bad type, database error) must not stop the others or crash the app
+            added += runCatching { loadMoreFor(s, progress) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else 0 }
+        }
+        added
+    }
+
+    private suspend fun loadMoreFor(s: SourceEntity, progress: (String) -> Unit): Int {
+        var added = 0
+        run {
+            val type = runCatching { SourceType.valueOf(s.type) }.getOrDefault(SourceType.SCRAPE)
+            if (type != SourceType.FEED) {
             val terms = s.studioTerms
             var cursor = s.nextCursor
-                ?: (runCatching { fetcher.fetchPage(type, s.fetchUrl, null) }.getOrNull() ?: continue).next ?: END
+                ?: (runCatching { fetcher.fetchPage(type, s.fetchUrl, null) }.getOrNull()?.next ?: END)
             var shown = 0
             var pages = 0
             while (cursor != END && shown == 0 && pages < MAX_PAGES_PER_TAP) {
@@ -90,8 +99,9 @@ class Repository(
                 dao.setCursor(s.id, cursor)
             }
             added += shown
+            }
         }
-        added
+        return added
     }
 
     suspend fun videoCount() = dao.videoCount()
@@ -188,7 +198,8 @@ class Repository(
         val failed = mutableListOf<String>()
         val browser = mutableListOf<Pair<Long, String>>()
         for ((s, result) in fetched) {
-            result.onSuccess { page ->
+            // A failure while saving one source's videos (database, bad item) is reported for that source, not thrown
+            val saved = result.mapCatching { page ->
                 val items = page.items
                 // First time we see this source's paging (e.g. sources added before v2.1): remember page 2
                 // now - i keeps the site's order for undated items
@@ -204,7 +215,8 @@ class Repository(
                 }
                 pluginResult(s.fetchUrl, null)
                 dao.updateSource(s.copy(lastRefreshedAt = now, lastError = null, nextCursor = if (s.nextCursor == null) page.next ?: END else s.nextCursor))
-            }.onFailure { e ->
+            }
+            saved.onFailure { e ->
                 if (e is com.sneha.videotracker.core.BrowserNeeded) browser += s.id to s.fetchUrl
                 failed += "${s.name} (${e.message ?: e.javaClass.simpleName})"
                 dao.updateSource(s.copy(lastError = errorText(e)))

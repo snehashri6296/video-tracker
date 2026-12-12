@@ -89,7 +89,7 @@
     {
       "id": "nubiles",
       "name": "Nubiles network",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "file": "nubiles.rse-plugin",
       "hosts": [
         "(^|\\.)nubiles-porn\\.com$",
@@ -121,13 +121,31 @@
         "(^|\\.)realitysis\\.com$",
         "(^|\\.)daddyslilangel\\.com$",
         "(^|\\.)momsboytoy\\.com$",
-        "(^|\\.)familyswap\\.com$"
+        "(^|\\.)familyswap\\.com$",
+        "(^|\\.)brattymilf\\.com$",
+        "(^|\\.)cheatingmommy\\.com$",
+        "(^|\\.)cheatingsis\\.com$",
+        "(^|\\.)datingmystepson\\.com$",
+        "(^|\\.)detentiongirls\\.com$",
+        "(^|\\.)imnotyourmommy\\.com$",
+        "(^|\\.)milfcoach\\.com$",
+        "(^|\\.)milfinmybed\\.com$",
+        "(^|\\.)momsfamilysecrets\\.com$",
+        "(^|\\.)momstight\\.com$",
+        "(^|\\.)momswapped\\.com$",
+        "(^|\\.)momwantscreampie\\.com$",
+        "(^|\\.)momwantstobreed\\.com$",
+        "(^|\\.)nubiles-casting\\.com$",
+        "(^|\\.)nubileset\\.com$",
+        "(^|\\.)petitehdporn\\.com$",
+        "(^|\\.)shesinmybed\\.com$",
+        "(^|\\.)smashed\\.xxx$"
       ],
       "sites": "https://nubiles-porn.com",
       "engine": "html",
-      "description": "Nubiles network recent videos (/video/recent/ and sub-site filters /video/recent/website/N). 1.1.0: the site's 'Websites' filter menu links (/video/recent/website/N with site icons) were being picked up as videos, so each page showed 25 fake entries before the 12 real videos. Listings now read only the video cards (div.content-grid-item): title, link, lazy-loaded thumbnail (data-srcset), models, sub-site and date, with next page /video/recent/{offset}. Video pages: title, description without Show More/Show Less, only this video's models, categories, and the public trailer MP4s (480p-720p). Full-length videos are members-only; each card names its sub-site so the network gets sub-sites automatically.",
-      "sha256": "40db8ea4f518fa6a8c1aaf07f626579902cf3b5b94bd1e9263e55a6d1f492fe0",
-      "fileId": "1gCnGC7NLwqEV2mqu6yErB1HE_vu9G6u2"
+      "description": "Nubiles network recent videos (/video/recent/ and sub-site filters /video/recent/website/N) on nubiles-porn.com, momlover.com and the other same-layout network sites. 1.2.0: adds the remaining same-layout sites linked from the network menus (brattymilf.com, cheatingmommy.com, momswapped.com, milfinmybed.com and others); trailers on images.momlover.com and images.nubiles.net are preferred like images.nubiles-porn.com. Listings read only the video cards (div.content-grid-item): title, link, lazy-loaded thumbnail (data-srcset), models, sub-site and date, with next page /video/recent/{offset}. Video pages: title, description, only this video's models, categories, and the public trailer MP4s (480p-720p). Full-length videos are members-only.",
+      "sha256": "fdd643c878a494a85ce35d959cfef7ca16db1b276c8825d84572b3541c991a18",
+      "fileId": "1FgrpbbdDZI-3mQOHvbqvC7ZZ6qcfaDLT"
     },
     {
       "id": "perversefamily",

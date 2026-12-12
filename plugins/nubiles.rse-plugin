@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "nubiles",
   "name": "Nubiles network",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "snehashri6296",
-  "description": "Nubiles network recent videos (/video/recent/ and sub-site filters /video/recent/website/N). 1.1.0: the site's 'Websites' filter menu links (/video/recent/website/N with site icons) were being picked up as videos, so each page showed 25 fake entries before the 12 real videos. Listings now read only the video cards (div.content-grid-item): title, link, lazy-loaded thumbnail (data-srcset), models, sub-site and date, with next page /video/recent/{offset}. Video pages: title, description without Show More/Show Less, only this video's models, categories, and the public trailer MP4s (480p-720p). Full-length videos are members-only; each card names its sub-site so the network gets sub-sites automatically.",
+  "description": "Nubiles network recent videos (/video/recent/ and sub-site filters /video/recent/website/N) on nubiles-porn.com, momlover.com and the other same-layout network sites. 1.2.0: adds the remaining same-layout sites linked from the network menus (brattymilf.com, cheatingmommy.com, momswapped.com, milfinmybed.com and others); trailers on images.momlover.com and images.nubiles.net are preferred like images.nubiles-porn.com. Listings read only the video cards (div.content-grid-item): title, link, lazy-loaded thumbnail (data-srcset), models, sub-site and date, with next page /video/recent/{offset}. Video pages: title, description, only this video's models, categories, and the public trailer MP4s (480p-720p). Full-length videos are members-only.",
   "hosts": [
     "(^|\\.)nubiles-porn\\.com$",
     "(^|\\.)nubiles\\.net$",
@@ -35,7 +35,25 @@
     "(^|\\.)realitysis\\.com$",
     "(^|\\.)daddyslilangel\\.com$",
     "(^|\\.)momsboytoy\\.com$",
-    "(^|\\.)familyswap\\.com$"
+    "(^|\\.)familyswap\\.com$",
+    "(^|\\.)brattymilf\\.com$",
+    "(^|\\.)cheatingmommy\\.com$",
+    "(^|\\.)cheatingsis\\.com$",
+    "(^|\\.)datingmystepson\\.com$",
+    "(^|\\.)detentiongirls\\.com$",
+    "(^|\\.)imnotyourmommy\\.com$",
+    "(^|\\.)milfcoach\\.com$",
+    "(^|\\.)milfinmybed\\.com$",
+    "(^|\\.)momsfamilysecrets\\.com$",
+    "(^|\\.)momstight\\.com$",
+    "(^|\\.)momswapped\\.com$",
+    "(^|\\.)momwantscreampie\\.com$",
+    "(^|\\.)momwantstobreed\\.com$",
+    "(^|\\.)nubiles-casting\\.com$",
+    "(^|\\.)nubileset\\.com$",
+    "(^|\\.)petitehdporn\\.com$",
+    "(^|\\.)shesinmybed\\.com$",
+    "(^|\\.)smashed\\.xxx$"
   ],
   "baseUrl": "https://nubiles-porn.com",
   "engine": "html",
@@ -193,7 +211,7 @@
     },
     "streamOrder": "highestFirst",
     "player": {
-      "preferStreamHost": "images\\.nubiles-porn\\.com",
+      "preferStreamHost": "images\\.(nubiles-porn\\.com|nubiles\\.net|momlover\\.com)",
       "minMainSeconds": 60
     },
     "download": "bestUpTo720"

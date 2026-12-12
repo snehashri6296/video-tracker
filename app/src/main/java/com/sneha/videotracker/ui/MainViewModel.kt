@@ -350,6 +350,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     r.newVideos == 0 -> "Loaded. No new videos"
                     else -> "Loaded ${r.newVideos} new video${if (r.newVideos == 1) "" else "s"}"
                 })
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages.tryEmit("Couldn't load the page from the browser: ${e.message ?: e.javaClass.simpleName}")
             } finally { refreshing.value = false }
         }
     }
@@ -382,6 +386,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (first != null) browserPrompt.tryEmit(BrowserRequest(first.second, first.first,
                     "$msg\n${r.browser.size} source${if (r.browser.size == 1) "" else "s"} need${if (r.browser.size == 1) "s" else ""} the browser"))
                 else messages.tryEmit(msg)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages.tryEmit("Refresh failed: ${e.message ?: e.javaClass.simpleName}")
             } finally {
                 refreshing.value = false
             }
@@ -450,7 +458,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun pruneAfterLoad(): Int {
         val p = storagePrefs.value
-        return repo.pruneVideos(VideoPruner.Policy(p.pruneDays, p.maxPerSource)).deleted
+        // Cleanup is best effort: a failure here must not turn a refresh into an error
+        return runCatching { repo.pruneVideos(VideoPruner.Policy(p.pruneDays, p.maxPerSource)).deleted }.getOrDefault(0)
     }
 
     // ---- Details ----
