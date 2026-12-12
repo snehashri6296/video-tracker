@@ -41,6 +41,7 @@ fun PlayerPanelContent(
     quality: List<Opt>, audio: List<Opt>,
     ccOn: Boolean, onCc: (Boolean) -> Unit,
     settings: SubsSettings, onSettings: ((SubsSettings) -> SubsSettings) -> Unit,
+    generatedLabel: String? = null, useGenerated: Boolean = true, onUseGenerated: (Boolean) -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
         Text("Player settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
@@ -74,8 +75,14 @@ fun PlayerPanelContent(
             if (audio.size < 2) Text("This video has one audio track.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             else audio.forEach { o -> OptionRow(o.label, o.selected, o.action) }
         }
-        Section("Subtitles", if (!ccOn) "Off" else "${if (settings.translate) "English" else "Original language"} · ${if (settings.online) "online" else "on phone"}") {
-            SwitchRow("Subtitles", "Live subtitles for any spoken language", ccOn) { onCc(it) }
+        Section("Subtitles", if (!ccOn) "Off" else if (generatedLabel != null && useGenerated) generatedLabel
+                else "${if (settings.translate) "English" else "Original language"} · ${if (settings.online) "online" else "on phone"}") {
+            SwitchRow("Subtitles", if (generatedLabel != null) "Generated subtitles are ready for this video" else "Live subtitles for any spoken language", ccOn) { onCc(it) }
+            if (generatedLabel != null) {
+                SubLabel("Track")
+                OptionRow(generatedLabel, useGenerated) { onUseGenerated(true) }
+                OptionRow("Live (recognise while playing)", !useGenerated) { onUseGenerated(false) }
+            }
             SubLabel("Language")
             OptionRow("English (translate)", settings.translate) { onSettings { it.copy(translate = true) } }
             OptionRow("Original language", !settings.translate) { onSettings { it.copy(translate = false) } }

@@ -18,7 +18,15 @@ data class SubsSettings(
     val pip: Boolean = true,
     val mobileDownload: Boolean = false,
     val resume: Boolean = true,
+    /** "Generate subs" queue: its own model (big ones allowed), engine and translate choice. */
+    val queueModel: WhisperModel = WhisperModel.SMALL_Q5,
+    val queueGroq: Boolean = false,
+    val queueTranslate: Boolean = true,
 ) {
+    /** The queue's engine id stored on each job. */
+    val queueEngine: String get() = if (queueGroq && groqKey.isNotBlank()) "groq" else "local:${queueModel.name}"
+    /** Turbo can't translate, so its jobs are transcripts. */
+    val queueTranslateEffective: Boolean get() = queueTranslate && (queueEngine == "groq" || queueModel.canTranslate)
     /** Which engine Auto resolves to. */
     val online: Boolean get() = when (mode) { SubsMode.ONLINE -> true; SubsMode.OFFLINE -> false; SubsMode.AUTO -> groqKey.isNotBlank() }
     override fun toString() = "SubsSettings(enabled=$enabled, mode=$mode, key=${if (groqKey.isBlank()) "none" else "set"}, translate=$translate)" // never print the key
@@ -30,6 +38,9 @@ object SubsPrefs {
     private val _state = MutableStateFlow(SubsSettings())
     val state: StateFlow<SubsSettings> = _state
     @Volatile private var loaded = false
+
+    /** For tests. */
+    fun set(s: SubsSettings) { _state.value = s; loaded = true }
 
     fun init(c: Context) {
         if (loaded) return
@@ -45,6 +56,9 @@ object SubsPrefs {
             pip = p.getBoolean("pip", true),
             mobileDownload = p.getBoolean("mobile_dl", false),
             resume = p.getBoolean("resume", true),
+            queueModel = runCatching { WhisperModel.valueOf(p.getString("queue_model", null)!!) }.getOrDefault(WhisperModel.SMALL_Q5),
+            queueGroq = p.getBoolean("queue_groq", false),
+            queueTranslate = p.getBoolean("queue_translate", true),
         )
         loaded = true
     }
@@ -55,6 +69,7 @@ object SubsPrefs {
         c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putBoolean("enabled", s.enabled).putString("mode", s.mode.name).putString("groq_key", s.groqKey.trim())
             .putBoolean("translate", s.translate).putString("size", s.size.name).putString("model", s.model.name)
-            .putBoolean("bg_audio", s.backgroundAudio).putBoolean("pip", s.pip).putBoolean("mobile_dl", s.mobileDownload).putBoolean("resume", s.resume).apply()
+            .putBoolean("bg_audio", s.backgroundAudio).putBoolean("pip", s.pip).putBoolean("mobile_dl", s.mobileDownload).putBoolean("resume", s.resume)
+            .putString("queue_model", s.queueModel.name).putBoolean("queue_groq", s.queueGroq).putBoolean("queue_translate", s.queueTranslate).apply()
     }
 }

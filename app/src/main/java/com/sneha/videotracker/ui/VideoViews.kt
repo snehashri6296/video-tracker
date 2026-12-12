@@ -108,7 +108,7 @@ fun Logo(url: String?, name: String, size: Dp) {
 }
 
 @Composable
-private fun Thumb(v: VideoWithSource, modifier: Modifier, onFavorite: () -> Unit, onWatchLater: () -> Unit, showButtons: Boolean = true) {
+private fun Thumb(v: VideoWithSource, modifier: Modifier, onFavorite: () -> Unit, onWatchLater: () -> Unit, showButtons: Boolean = true, buttonsInRow: Boolean = false) {
     Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
         val t = v.video.thumbnail
         if (t != null) AsyncImage(t, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -132,7 +132,7 @@ private fun Thumb(v: VideoWithSource, modifier: Modifier, onFavorite: () -> Unit
             }
         }
         if (showButtons) {
-            Column(Modifier.align(Alignment.TopEnd).padding(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val buttons: @Composable () -> Unit = {
                 OverlayButton(
                     if (v.video.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                     if (v.video.isFavorite) "Remove from favourites" else "Add to favourites",
@@ -142,7 +142,10 @@ private fun Thumb(v: VideoWithSource, modifier: Modifier, onFavorite: () -> Unit
                     AppIcons.WatchLater, if (v.video.watchLater) "Remove from watch later" else "Watch later",
                     if (v.video.watchLater) Color(0xFF40C4FF) else Color.White, onWatchLater,
                 )
+                if (!v.video.isPicture) SubsOverlayButton(v.video.link, v.video.sourceId, v.video.videoKey, v.video.title, v.video.thumbnail)
             }
+            if (buttonsInRow) Row(Modifier.align(Alignment.TopEnd).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) { buttons() }
+            else Column(Modifier.align(Alignment.TopEnd).padding(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { buttons() }
         }
     }
 }
@@ -176,7 +179,7 @@ private fun RowCard(v: VideoWithSource, compact: Boolean, size: CardSize, onClic
     else when (size) { CardSize.SMALL -> 110.dp; CardSize.MEDIUM -> 140.dp; CardSize.LARGE -> 190.dp }
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(if (compact) 6.dp else 8.dp), verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Top) {
-            Thumb(v, Modifier.width(thumbW), onFavorite, onWatchLater, showButtons = !compact)
+            Thumb(v, Modifier.width(thumbW), onFavorite, onWatchLater, showButtons = !compact, buttonsInRow = true)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(v.video.title, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
@@ -189,6 +192,7 @@ private fun RowCard(v: VideoWithSource, compact: Boolean, size: CardSize, onClic
                 if (!compact) Text(whenText(v), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (compact) {
+                if (!v.video.isPicture) SubsIconButton(v.video.link, v.video.sourceId, v.video.videoKey, v.video.title, v.video.thumbnail)
                 IconButton(onClick = onWatchLater) {
                     Icon(AppIcons.WatchLater, "Watch later", tint = if (v.video.watchLater) Color(0xFF0288D1) else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -205,7 +209,7 @@ private fun RowCard(v: VideoWithSource, compact: Boolean, size: CardSize, onClic
 private fun GridCard(v: VideoWithSource, size: CardSize, onClick: () -> Unit, onFavorite: () -> Unit, onWatchLater: () -> Unit) {
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column {
-            Thumb(v, Modifier.fillMaxWidth(), onFavorite, onWatchLater)
+            Thumb(v, Modifier.fillMaxWidth(), onFavorite, onWatchLater, buttonsInRow = size == CardSize.SMALL)
             Column(Modifier.padding(8.dp)) {
                 Text(v.video.title, style = if (size == CardSize.SMALL) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)

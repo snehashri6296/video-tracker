@@ -23,6 +23,24 @@ class AudioChunkSource(private val url: String, private val client: OkHttpClient
     private val isHls = url.contains(".m3u8", true)
     private var media: Hls.Media? = null
 
+    /** One range-reader for the whole job, so a full-video pass doesn't refetch the index for every chunk. */
+    private val progressive by lazy { HttpMediaSource(url, client, headers) }
+
+    /** Length of the audio in ms, or null when the stream doesn't say (live/unknown). */
+    suspend fun durationMs(): Long? = withContext(Dispatchers.IO) {
+        if (isHls) {
+            val m = media ?: run { readHls(0, 1); media }
+            m?.segments?.lastOrNull()?.let { it.startMs + it.durationMs }
+        } else {
+            val ex = MediaExtractor()
+            try {
+                ex.setDataSource(progressive)
+                (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+                    ?.takeIf { it.containsKey(MediaFormat.KEY_DURATION) }?.getLong(MediaFormat.KEY_DURATION)?.let { it / 1000 }?.takeIf { it > 0 }
+            } finally { ex.release() }
+        }
+    }
+
     suspend fun read(startMs: Long, endMs: Long): ShortArray = withContext(Dispatchers.IO) {
         if (isHls) readHls(startMs, endMs) else readProgressive(startMs, endMs)
     }
@@ -57,7 +75,7 @@ class AudioChunkSource(private val url: String, private val client: OkHttpClient
 
     private suspend fun readProgressive(startMs: Long, endMs: Long): ShortArray {
         val ex = MediaExtractor()
-        ex.setDataSource(HttpMediaSource(url, client, headers))
+        ex.setDataSource(progressive)
         return decode(ex, fromUs = startMs * 1000, startMs, endMs)
     }
 
@@ -149,7 +167,7 @@ private class HttpMediaSource(private val url: String, private val client: OkHtt
         }
         return if (done == 0) -1 else done
     }
-    override fun close() { cache.clear() }
+    override fun close() { } // the source is reused across extractor instances; the cache is small and bounded
 }
 
 private fun java.io.InputStream.readNBytesCompat(n: Int): ByteArray {

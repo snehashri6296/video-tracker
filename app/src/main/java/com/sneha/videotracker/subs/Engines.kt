@@ -33,14 +33,37 @@ class GroqEngine(key: String) : SpeechEngine {
     }
 }
 
-/** Multilingual whisper.cpp models (5-bit quantized, the practical size for phones), downloaded on demand; none ship in the APK. */
-enum class WhisperModel(val label: String, val file: String, val bytes: Long, val sha256: String) {
-    TINY_Q5("Tiny (fastest, roughest)", "ggml-tiny-q5_1.bin", 32_152_673, "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7"),
-    BASE_Q5("Base (good balance)", "ggml-base-q5_1.bin", 59_707_625, "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"),
-    SMALL_Q5("Small (most accurate, slower)", "ggml-small-q5_1.bin", 190_085_487, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb");
+/**
+ * Multilingual whisper.cpp models (5-bit quantized, the practical size for phones), downloaded on demand; none ship in the APK.
+ * [live]: fast enough for live subtitles. [ramMb]: rough peak memory while running (model + whisper buffers + decode).
+ * [rtfPhone]: estimated seconds of work per second of audio on a Snapdragon 865 (4 big cores), from box ratios; see README.
+ */
+enum class WhisperModel(val label: String, val file: String, val bytes: Long, val sha256: String, val short: String,
+                        val live: Boolean, val canTranslate: Boolean, val ramMb: Int, val rtfPhone: Double, val note: String = "") {
+    TINY_Q5("Tiny (fastest, roughest)", "ggml-tiny-q5_1.bin", 32_152_673, "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7", "Tiny", true, true, 200, RTF_TINY),
+    BASE_Q5("Base (good balance)", "ggml-base-q5_1.bin", 59_707_625, "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", "Base", true, true, 250, RTF_BASE),
+    SMALL_Q5("Small (accurate, slower)", "ggml-small-q5_1.bin", 190_085_487, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", "Small", true, true, 400, RTF_SMALL),
+    MEDIUM_Q5("Medium (best for translating to English)", "ggml-medium-q5_0.bin", 539_212_467, "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f", "Medium", false, true, 850, RTF_MEDIUM,
+        "Recommended for translate-to-English. Needs ~0.9 GB free RAM; close other apps."),
+    TURBO_Q5("Large-v3 Turbo (original language only / weak translation)", "ggml-large-v3-turbo-q5_0.bin", 574_041_195, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", "Turbo", false, false, 900, RTF_TURBO,
+        "Transcribes in the spoken language; it was trained without translation, so Translate is turned off for it. Needs ~1 GB free RAM."),
+    LARGE_Q5("Large-v3 (best accuracy, translates, very slow)", "ggml-large-v3-q5_0.bin", 1_081_140_203, "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1", "Large-v3", false, true, 1700, RTF_LARGE,
+        "Needs ~1.7 GB free RAM; on an 8 GB phone close other apps first. Expect hours for a long video.");
     val url get() = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$file"
-    val sizeLabel get() = "%.0f MB".format(bytes / 1_000_000.0)
+    val sizeLabel get() = if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1_000_000.0)
+    /** Estimated time to process [audioMs] of audio on the phone. */
+    fun estimateMs(audioMs: Long) = (audioMs * rtfPhone).toLong()
+    val speedLabel get() = "~%.0f min per 10 min of video".format(rtfPhone * 10).let { if (rtfPhone < 0.1) "~1 min per 10 min of video" else it }
+    val bigRam get() = ramMb >= 800
 }
+
+/** Box-measured ratios scaled to the phone (see tools/whisper-harness/README.md). */
+const val RTF_TINY = 0.18
+const val RTF_BASE = 0.35
+const val RTF_SMALL = 1.2
+const val RTF_MEDIUM = 4.2
+const val RTF_TURBO = 5.0
+const val RTF_LARGE = 8.0
 
 class NeedsWifi : IOException("Waiting for Wi-Fi to download the speech model (Settings > Subtitles allows mobile data)")
 class NoModel : IOException("Pick an offline speech model first")
@@ -99,6 +122,19 @@ object ModelManager {
         f.inputStream().use { s -> val b = ByteArray(1 shl 20); while (true) { val n = s.read(b); if (n < 0) break; md.update(b, 0, n) } }
         return md.digest().joinToString("") { "%02x".format(it) }
     }
+    /** Free RAM the system reports now, in MB. */
+    fun freeRamMb(c: Context): Long {
+        val am = c.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val mi = android.app.ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
+        return mi.availMem / (1024 * 1024)
+    }
+    /** Null when [m] fits in free memory now, else a warning to show before starting. */
+    fun ramWarning(c: Context, m: WhisperModel): String? {
+        val free = freeRamMb(c)
+        return if (free >= m.ramMb + 300) null
+        else "${m.short} needs about %.1f GB of free memory; the phone has %.1f GB free right now. Close other apps first, or it may be stopped by Android. Medium (or Small) is safer.".format(m.ramMb / 1024.0, free / 1024.0)
+    }
+
     fun installed(c: Context) = WhisperModel.entries.filter { isReady(c, it) }
     fun partialBytes(c: Context, m: WhisperModel) = File(dir(c), m.file + ".part").length()
     fun delete(c: Context, m: WhisperModel) { file(c, m).delete(); File(dir(c), m.file + ".part").delete(); File(dir(c), m.file + ".sha256").delete() }
@@ -179,11 +215,15 @@ object WhisperRunner {
             loadedModel = model
         }
         val samples = Pcm.toFloat(pcm16k)
+        @Suppress("NAME_SHADOWING") val translate = translate && model.canTranslate
         crumb(context, "whisper_full ${model.file} samples=${samples.size} translate=$translate threads=${threads()}")
         val out = try { WhisperJni.full(ctx, samples, translate, threads()) } catch (t: Throwable) { throw EngineFailed("Speech engine error: ${t.message ?: t.javaClass.simpleName}") }
         crumb(context, null)
         WhisperJni.parse(out ?: throw EngineFailed("The speech engine failed on this part"))
     }
+
+    /** Frees the loaded model (after a queue job with a big model, so its RAM goes back to the phone). */
+    suspend fun release() = withContext(dispatcher) { if (ctx != 0L) { WhisperJni.free(ctx); ctx = 0L; loadedModel = null } }
 
     private fun crumb(c: Context, what: String?) {
         val f = breadcrumb ?: File(c.filesDir, "native-breadcrumb.txt").also { breadcrumb = it }

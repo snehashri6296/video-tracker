@@ -266,9 +266,10 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 if (v != null) {
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = v.video.watchLater, onClick = { vm.toggleWatchLater(v.video) },
                             leadingIcon = { Icon(AppIcons.WatchLater, null, Modifier.size(18.dp)) }, label = { Text(if (v.video.watchLater) "In watch later" else "Watch later") })
+                        SubsDetailsChip(v.video.link, v.video.sourceId, v.video.videoKey, v.video.title, v.video.thumbnail)
                         FilterChip(selected = v.video.isWatched, onClick = { vm.setWatched(v.video, !v.video.isWatched) },
                             leadingIcon = { Icon(Icons.Filled.CheckCircle, null, Modifier.size(18.dp)) }, label = { Text(if (v.video.isWatched) "Watched" else "Mark watched") })
                     }
@@ -316,7 +317,7 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
         } ?: Modifier.size(0.dp)
         Box(m) {
             VideoPlayer(p, streams.getOrNull(streamIndex), sniffedStream?.referer ?: d?.pageUrl ?: v?.video?.link, full, toggleFs,
-                rotationLocked, { rotationLocked = !rotationLocked }, streams, streamIndex, { streamIndex = it; playing = true }, inPip)
+                rotationLocked, { rotationLocked = !rotationLocked }, streams, streamIndex, { streamIndex = it; playing = true }, inPip, generatedKey = v?.video?.link)
         }
     }
     }

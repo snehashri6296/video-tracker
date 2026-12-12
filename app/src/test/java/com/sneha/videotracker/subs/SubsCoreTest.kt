@@ -149,6 +149,7 @@ class SubsCoreTest {
         val bad = java.io.File(tmp.root, "bad.part")
         assertTrue(runCatching { ModelManager.download("https://hf/m.bin", bad, data.size.toLong(), "00".repeat(32), client) {} }.exceptionOrNull()!!.message!!.contains("checksum"))
         assertFalse(bad.exists())
-        assertEquals(listOf("Tiny", "Base", "Small"), WhisperModel.entries.map { it.label.substringBefore(' ') })
+        assertEquals(listOf("Tiny", "Base", "Small", "Medium", "Turbo", "Large-v3"), WhisperModel.entries.map { it.short })
+        assertEquals(listOf("Tiny", "Base", "Small"), WhisperModel.entries.filter { it.live }.map { it.short })
     }
 }
