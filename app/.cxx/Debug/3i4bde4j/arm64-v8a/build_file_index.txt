@@ -1,0 +1,11 @@
+/workspace/repos/video-tracker-v3/app/src/main/cpp/CMakeLists.txt
+/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/CMakeLists.txt
+/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/cmake/build-info.cmake
+/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/cmake/parakeet-config.cmake.in
+/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/cmake/whisper-config.cmake.in
+/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/ggml/CMakeLists.txt
+/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/ggml/cmake/common.cmake
+/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/ggml/cmake/ggml-config.cmake.in
+/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/ggml/src/CMakeLists.txt
+/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/ggml/src/ggml-cpu/CMakeLists.txt
+/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/src/CMakeLists.txt

@@ -46,7 +46,8 @@ class ParityTest {
             report.append("${if (same) "SAME   " else "DIFFERS"} ${f.name}: $summary\n")
             if (!same) {
                 diff(old, now, f.name, report)
-                if (f.name != "ph_list_alt") failures += f.name
+                // nb_*: Nubiles 1.1.0 intentionally changed these (day-only dates, only this video's models)
+                if (f.name != "ph_list_alt" && f.name != "nb_list" && f.name != "nb_video") failures += f.name
             }
         }
         println(report)
@@ -77,6 +78,6 @@ class ParityTest {
         val index = JSONObject(java.io.File(TestPlugins.dir, "index.json").readText())
         val ids = (0 until index.getJSONArray("plugins").length()).map { index.getJSONArray("plugins").getJSONObject(it).getString("id") }.toSet()
         assertEquals(TestPlugins.all.map { it.id }.toSet(), ids)
-        assertEquals(8, TestPlugins.all.size)
+        assertEquals(12, TestPlugins.all.size)
     }
 }

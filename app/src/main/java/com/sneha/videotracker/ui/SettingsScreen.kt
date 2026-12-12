@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.sneha.videotracker.BuildConfig
 import com.sneha.videotracker.core.SecureDns
 import com.sneha.videotracker.core.plugin.PluginManager
@@ -65,6 +66,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSources: () -> Unit,
             Label(if (layout.mode == LayoutMode.GRID) "Panel (card) size" else "Panel (thumbnail) size")
             CardSize.entries.forEach { s -> Radio(s.label, layout.size == s) { vm.setLayout(layout.copy(size = s)) } }
             Switch("Hide watched videos", null, layout.hideWatched) { vm.setLayout(layout.copy(hideWatched = it)) }
+            Switch("Endless scroll", "Load the next page automatically at the end of the list. Image sources always do this.", layout.endlessScroll) { vm.setLayout(layout.copy(endlessScroll = it)) }
 
             HorizontalDivider(Modifier.padding(top = 12.dp))
             Group("Network")
@@ -101,6 +103,48 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSources: () -> Unit,
             Switch("Download button", "Direct download of a playable file to Movies/VideoTracker", dlOn) { vm.setDownloadsEnabled(it) }
             Text("Save video sends the page link to the YTDLnis app (install it separately). It isn't affected by the switch above.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+
+            Label("Player")
+            val subs by com.sneha.videotracker.subs.SubsPrefs.state.collectAsStateWithLifecycle()
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            fun upd(f: (com.sneha.videotracker.subs.SubsSettings) -> com.sneha.videotracker.subs.SubsSettings) = com.sneha.videotracker.subs.SubsPrefs.update(ctx, f)
+            Switch("Background audio", "Keep playing with a media notification when you leave the app", subs.backgroundAudio) { v -> upd { it.copy(backgroundAudio = v) } }
+            Switch("Picture-in-picture", "Shrink the playing video into a small window when you go home", subs.pip) { v -> upd { it.copy(pip = v) } }
+
+            HorizontalDivider(Modifier.padding(top = 12.dp))
+            Group("Subtitles")
+            Switch("Live subtitles", "Subtitles for any spoken language in the app player (CC button). Not for videos played in the browser.", subs.enabled) { v -> upd { it.copy(enabled = v) } }
+            Label("Engine")
+            com.sneha.videotracker.subs.SubsMode.entries.forEach { m -> Radio(m.label, subs.mode == m) { upd { it.copy(mode = m) } } }
+            var key by remember { mutableStateOf(subs.groqKey) }
+            var showKey by remember { mutableStateOf(false) }
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(key, { key = it }, label = { Text("Groq API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = if (showKey) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") } })
+                Text("Free key at console.groq.com (API Keys). Online sends ~25 s audio pieces of the playing video to Groq (Whisper large-v3). Free tier limits apply.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row {
+                    TextButton(onClick = { upd { it.copy(groqKey = key.trim()) }; vm.messages.tryEmit(if (key.isBlank()) "Groq key removed" else "Groq key saved") }) { Text("Save key") }
+                    if (subs.groqKey.isNotBlank()) TextButton(onClick = { key = ""; upd { it.copy(groqKey = "") } }) { Text("Remove key") }
+                }
+            }
+            Label("Subtitle language")
+            Radio("English (translate any language)", subs.translate) { upd { it.copy(translate = true) } }
+            Radio("Original language (transcript)", !subs.translate) { upd { it.copy(translate = false) } }
+            Label("Subtitle size")
+            com.sneha.videotracker.subs.SubsSize.entries.forEach { z -> Radio(z.label, subs.size == z) { upd { it.copy(size = z) } } }
+            Label("Offline model (downloaded once, not in the app)")
+            ModelList { vm.messages.tryEmit(it) }
+            var askModel by remember { mutableStateOf(false) }
+            LaunchedEffect(subs.enabled, subs.mode, subs.groqKey.isBlank()) {
+                if (subs.enabled && !subs.online && com.sneha.videotracker.subs.ModelManager.installed(ctx).isEmpty() && com.sneha.videotracker.subs.ModelManager.downloads.value.isEmpty()) askModel = true
+            }
+            if (askModel) ModelPickerDialog({ askModel = false }) { vm.messages.tryEmit(it) }
+            if (!com.sneha.videotracker.subs.WhisperJni.available) Text("This phone can't run offline subtitles (needs 64-bit ARMv8.2). Use Online.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
+            TextButton(onClick = { com.sneha.videotracker.core.subs.SubtitleCache(java.io.File(ctx.filesDir, "subtitles")).clear(); vm.messages.tryEmit("Saved subtitles cleared") },
+                modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear saved subtitles") }
 
             HorizontalDivider(Modifier.padding(top = 12.dp))
             Group("Storage")

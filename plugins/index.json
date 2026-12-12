@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "name": "Video Tracker plugins",
+  "name": "Video Tracker plugin store (Google Drive)",
   "plugins": [
     {
       "id": "analvids",
@@ -13,7 +13,8 @@
       "sites": "https://www.analvids.com",
       "engine": "html",
       "description": "New videos and studio pages; studio read once from each new video's page; public preview clips (downloadable).",
-      "sha256": "33492fabc1aaced3be34ef862ec066d3380cd55182eb38b46aec48cb988ff9e9"
+      "sha256": "33492fabc1aaced3be34ef862ec066d3380cd55182eb38b46aec48cb988ff9e9",
+      "fileId": "1hOvWkYJ2KbA5MmFHz84qZ3ew5zZniHzV"
     },
     {
       "id": "devilsfilm",
@@ -26,7 +27,8 @@
       "sites": "https://www.devilsfilm.com",
       "engine": "gamma",
       "description": "Network page with sub-sites (Out of the Family, Give Me Teens …) via the site's own public Algolia search; trailers play and download.",
-      "sha256": "6b9c7964bdfaa3ea9dbc3210f7e900fd6f9fa6d391262efb6f7d3aa8a3ef55eb"
+      "sha256": "6b9c7964bdfaa3ea9dbc3210f7e900fd6f9fa6d391262efb6f7d3aa8a3ef55eb",
+      "fileId": "19nu0LOiKBqS94P-FwxpbzpIoTc3wF-MJ"
     },
     {
       "id": "doublepies",
@@ -39,7 +41,36 @@
       "sites": "https://doublepies.com",
       "engine": "htmlScanner",
       "description": "Double Pies gallery (Nubiles-style cards with a sub-site label). Trailers play and download.",
-      "sha256": "723e531fd7a773810841881d5cf61931cc019bb0e8c08eb5dc5ffe937ef673e8"
+      "sha256": "723e531fd7a773810841881d5cf61931cc019bb0e8c08eb5dc5ffe937ef673e8",
+      "fileId": "1EDHty6FrLuNA0RkeydcQ2SW5lPsS-DBB"
+    },
+    {
+      "id": "eporner",
+      "name": "Eporner",
+      "version": "1.0.0",
+      "file": "eporner-evilangel.rse-plugin",
+      "hosts": [
+        "(^|\\.)eporner\\.com$"
+      ],
+      "sites": "https://www.eporner.com",
+      "engine": "html",
+      "description": "Eporner channel, search and listing pages (including Evil Angel Network). Title, thumbnail, duration, channel/studio and next page. Video pages expose MP4 sources on gvideo.eporner.com.",
+      "sha256": "0d0d46d8aad9d85353280a032dee3d7fecba82a62ab25df0d7cdff1f67f8618b",
+      "fileId": "10U9jMYSk8hz5rIuvSL64p0b4IguBNTV6"
+    },
+    {
+      "id": "familypornhd",
+      "name": "FamilyPornHD",
+      "version": "1.3.0",
+      "file": "familypornhd.rse-plugin",
+      "hosts": [
+        "(^|\\.)familypornhd\\.com$"
+      ],
+      "sites": "https://familypornhd.com",
+      "engine": "html",
+      "description": "Homepage and category listings: title, studio, publish date and video link, plus next-page. Video pages use the watchstreamhd.com player iframe (not ad popups). Pornstars are read from the video page. 1.2.0: the app loads the player iframe directly, skips ads and plays the real stream in the app. 1.3.0: thumbnails also read lazy-loaded images (data-src, srcset, noscript) and fall back to the video page image.",
+      "sha256": "5b3dc121b911671d8cbcfe0461a00ee266e37ae35ab41bff5c5a0619e1d8029c",
+      "fileId": "1KPMwwTP6087fgecv2KynVZpGLKa8HwZ0"
     },
     {
       "id": "gangbangcreampie",
@@ -52,12 +83,13 @@
       "sites": "https://www.gangbangcreampie.com",
       "engine": "gamma",
       "description": "Latest videos via the site's own public Algolia search (same platform as Pure Taboo / Devil's Film); trailers play and download.",
-      "sha256": "2dca60b1a47ad702deafc444aa566f468d3bcecd754cd65cca5870ff14334df0"
+      "sha256": "2dca60b1a47ad702deafc444aa566f468d3bcecd754cd65cca5870ff14334df0",
+      "fileId": "1NoUuR5ScyYuBaJ9yanKA0Gs913eEEQoY"
     },
     {
       "id": "nubiles",
       "name": "Nubiles network",
-      "version": "1.0.0",
+      "version": "1.2.0",
       "file": "nubiles.rse-plugin",
       "hosts": [
         "(^|\\.)nubiles-porn\\.com$",
@@ -89,12 +121,45 @@
         "(^|\\.)realitysis\\.com$",
         "(^|\\.)daddyslilangel\\.com$",
         "(^|\\.)momsboytoy\\.com$",
-        "(^|\\.)familyswap\\.com$"
+        "(^|\\.)familyswap\\.com$",
+        "(^|\\.)brattymilf\\.com$",
+        "(^|\\.)cheatingmommy\\.com$",
+        "(^|\\.)cheatingsis\\.com$",
+        "(^|\\.)datingmystepson\\.com$",
+        "(^|\\.)detentiongirls\\.com$",
+        "(^|\\.)imnotyourmommy\\.com$",
+        "(^|\\.)milfcoach\\.com$",
+        "(^|\\.)milfinmybed\\.com$",
+        "(^|\\.)momsfamilysecrets\\.com$",
+        "(^|\\.)momstight\\.com$",
+        "(^|\\.)momswapped\\.com$",
+        "(^|\\.)momwantscreampie\\.com$",
+        "(^|\\.)momwantstobreed\\.com$",
+        "(^|\\.)nubiles-casting\\.com$",
+        "(^|\\.)nubileset\\.com$",
+        "(^|\\.)petitehdporn\\.com$",
+        "(^|\\.)shesinmybed\\.com$",
+        "(^|\\.)smashed\\.xxx$"
       ],
       "sites": "https://nubiles-porn.com",
-      "engine": "htmlScanner",
-      "description": "Nubiles-family gallery pages; each card names its sub-site (MomsTeachSex, MyFamilyPies …) so the network gets sub-sites automatically. Trailers play and download.",
-      "sha256": "1c9c8db10ba44b4cc995dd5f6b87741ccbab6278a6a8c43b76faacffbca94e6c"
+      "engine": "html",
+      "description": "Nubiles network recent videos (/video/recent/ and sub-site filters /video/recent/website/N) on nubiles-porn.com, momlover.com and the other same-layout network sites. 1.2.0: adds the remaining same-layout sites linked from the network menus (brattymilf.com, cheatingmommy.com, momswapped.com, milfinmybed.com and others); trailers on images.momlover.com and images.nubiles.net are preferred like images.nubiles-porn.com. Listings read only the video cards (div.content-grid-item): title, link, lazy-loaded thumbnail (data-srcset), models, sub-site and date, with next page /video/recent/{offset}. Video pages: title, description, only this video's models, categories, and the public trailer MP4s (480p-720p). Full-length videos are members-only.",
+      "sha256": "fdd643c878a494a85ce35d959cfef7ca16db1b276c8825d84572b3541c991a18",
+      "fileId": "1FgrpbbdDZI-3mQOHvbqvC7ZZ6qcfaDLT"
+    },
+    {
+      "id": "perversefamily",
+      "name": "Perverse Family",
+      "version": "1.0.0",
+      "file": "perversefamily.rse-plugin",
+      "hosts": [
+        "(^|\\.)perversefamily\\.com$"
+      ],
+      "sites": "https://perversefamily.com",
+      "engine": "html",
+      "description": "All episodes from the site sitemap (title, publication date and description stay aligned). Also reads homepage and hot-list cards. Public preview clips play; open a video for the full description and date if you added a listing page instead of the sitemap.",
+      "sha256": "5794fb13eb8273870722deeb207ae5b767948a4f3d60d34a4c6382e170c762c3",
+      "fileId": "11bYBn9azT7MnM0Wkjbbw1JCRprfXEIwb"
     },
     {
       "id": "pornhub",
@@ -107,7 +172,8 @@
       "sites": "https://www.pornhub.com",
       "engine": "html",
       "description": "Channel, model and pornstar video lists; public HLS streams. No downloads.",
-      "sha256": "c32022ee72b57ad9ae4d1a7e4777774d9b723b12144c79692014f1cda29e5614"
+      "sha256": "c32022ee72b57ad9ae4d1a7e4777774d9b723b12144c79692014f1cda29e5614",
+      "fileId": "1s2VMA98PBXmsjT7w9_gxbEEUaPULKQie"
     },
     {
       "id": "puretaboo",
@@ -120,7 +186,22 @@
       "sites": "https://www.puretaboo.com",
       "engine": "gamma",
       "description": "Latest videos via the site's own public Algolia search; trailers play and download.",
-      "sha256": "99779c8fe7add8e1f54c9db1112bc28e1a3413e98efed31e31a04f4701711e92"
+      "sha256": "99779c8fe7add8e1f54c9db1112bc28e1a3413e98efed31e31a04f4701711e92",
+      "fileId": "1iKVmW5WwUwYIYk8SdW7vP1A6Wur2ORlD"
+    },
+    {
+      "id": "rule34",
+      "name": "Rule34",
+      "version": "1.0.0",
+      "file": "rule34.rse-plugin",
+      "hosts": [
+        "(^|\\.)rule34\\.xxx$"
+      ],
+      "sites": "https://rule34.xxx",
+      "engine": "booru",
+      "description": "Image board: posts in a thumbnail grid with endless scroll, full-screen viewer, tag search with autocomplete. Uses the official API when you add your API key and user ID (Plugins > Rule34 > Settings); otherwise the post list, which may need the in-app browser for the site's captcha. Underage tags are always blocked.",
+      "sha256": "1eebbb8b101bde6e11926b789ec9b2ad4f1976f7a0835f3b6807fe89fe4c8921",
+      "fileId": "1-sCVSqTOwndNuiBWiDsAtVgTO1bx8bpS"
     },
     {
       "id": "xhamster",
@@ -134,7 +215,8 @@
       "sites": "https://xhamster.com",
       "engine": "jsonEmbedded",
       "description": "Channel, creator and newest lists from the page's window.initials JSON; HLS first (the mp4 links are tied to one IP). Downloads only when the site marks a video downloadable.",
-      "sha256": "f48024229c6cb25ccbb48876ea91b236fbeab694fd6f5670c4ccd972d760de47"
+      "sha256": "f48024229c6cb25ccbb48876ea91b236fbeab694fd6f5670c4ccd972d760de47",
+      "fileId": "1ACjWgdKz8hq0E8qHtQu_r1TgV8dM8TmV"
     }
   ]
 }

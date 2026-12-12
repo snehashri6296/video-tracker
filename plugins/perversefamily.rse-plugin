@@ -1,0 +1,200 @@
+{
+  "schema": 1,
+  "id": "perversefamily",
+  "name": "Perverse Family",
+  "version": "1.0.0",
+  "author": "snehashri6296",
+  "description": "All episodes from the site sitemap (title, publication date and description stay aligned). Also reads homepage and hot-list cards. Public preview clips play; open a video for the full description and date if you added a listing page instead of the sitemap.",
+  "hosts": [
+    "(^|\\.)perversefamily\\.com$"
+  ],
+  "baseUrl": "https://perversefamily.com",
+  "engine": "html",
+  "urls": {
+    "list": "https://perversefamily.com/sitemap.xml",
+    "next": "https://perversefamily.com/api/pages/hot/page-{page}/?lang=en",
+    "details": "https://perversefamily.com/video/{slug}/",
+    "search": "https://perversefamily.com/pages/search/?q={query}&lang=en"
+  },
+  "request": {
+    "cookies": "lang=en",
+    "userAgent": "browser",
+    "player": {
+      "referer": true,
+      "origin": true
+    }
+  },
+  "sourceName": [
+    {
+      "fromUrl": true,
+      "match": "sitemap",
+      "const": "Perverse Family"
+    },
+    {
+      "page": true,
+      "sel": "title",
+      "regex": "^(.*?)(?:\\s*[|–-]\\s*Perverse Family|$)",
+      "minLen": 3,
+      "template": "{} · Perverse Family"
+    },
+    {
+      "const": "Perverse Family"
+    }
+  ],
+  "list": {
+    "requireItems": true,
+    "items": {
+      "css": [
+        "url:has(video|title)",
+        "div.episode-item"
+      ]
+    },
+    "fields": {
+      "id": [
+        {
+          "attr": "data-gallery-id"
+        },
+        {
+          "sel": "loc",
+          "regex": "/video/([^/]+)/?"
+        },
+        {
+          "sel": "a[href*=/video/]",
+          "attr": "href",
+          "regex": "/video/([^/]+)/?"
+        }
+      ],
+      "key": [
+        {
+          "attr": "data-gallery-id",
+          "template": "pf:{}"
+        },
+        {
+          "sel": "loc",
+          "regex": "/video/([^/]+)/?",
+          "template": "pf:{}"
+        },
+        {
+          "sel": "a[href*=/video/]",
+          "attr": "href",
+          "regex": "/video/([^/]+)/?",
+          "template": "pf:{}"
+        }
+      ],
+      "title": [
+        {
+          "sel": "video|title"
+        },
+        {
+          "sel": "h2, h3"
+        },
+        {
+          "sel": "a[href*=/video/]",
+          "attr": [
+            "title",
+            "text"
+          ]
+        },
+        {
+          "sel": "img",
+          "attr": "alt"
+        }
+      ],
+      "link": [
+        {
+          "sel": "loc"
+        },
+        {
+          "sel": "a[href*=/video/]",
+          "attr": "href",
+          "abs": true
+        }
+      ],
+      "thumbnail": [
+        {
+          "sel": "video|thumbnail_loc"
+        },
+        {
+          "sel": "img.poster, img",
+          "attr": [
+            "data-optim-src",
+            "src"
+          ],
+          "abs": true
+        },
+        {
+          "sel": "img",
+          "srcset": true,
+          "abs": true
+        }
+      ],
+      "date": [
+        {
+          "sel": "video|publication_date"
+        },
+        {
+          "sel": "lastmod"
+        }
+      ],
+      "performers": {
+        "sel": "p.p3 a[data-tag-id], a[data-tag-id][href*=adult-performer]"
+      }
+    },
+    "next": {
+      "sel": "span.next-page, .next-page",
+      "attr": "data-url",
+      "abs": true
+    }
+  },
+  "details": {
+    "fields": {
+      "title": [
+        {
+          "sel": "meta[property=og:title]",
+          "attr": "content"
+        },
+        {
+          "sel": "h1",
+          "attr": "ownText"
+        }
+      ],
+      "description": {
+        "rule": {
+          "sel": "meta[property=og:description], meta[name=description]",
+          "attr": "content"
+        },
+        "fill": true
+      },
+      "thumbnail": {
+        "rule": {
+          "sel": "meta[property=og:image]",
+          "attr": "content"
+        },
+        "fill": true
+      },
+      "siteName": {
+        "const": "Perverse Family"
+      },
+      "date": {
+        "rule": {
+          "sel": "script[type=application/ld+json]",
+          "attr": "html",
+          "regex": "\"uploadDate\"\\s*:\\s*\"([^\"]+)\""
+        },
+        "fill": true
+      },
+      "duration": {
+        "rule": {
+          "sel": "script[type=application/ld+json]",
+          "attr": "html",
+          "regex": "\"duration\"\\s*:\\s*\"([^\"]+)\""
+        },
+        "fill": true
+      },
+      "performers": {
+        "sel": "a[data-tag-id][href*=adult-performer], a[href*=/pages/search/][href*=adult-performer]"
+      }
+    },
+    "download": "bestUpTo720"
+  }
+}

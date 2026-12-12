@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "id": "rule34",
+  "name": "Rule34",
+  "version": "1.0.0",
+  "author": "snehashri6296",
+  "description": "Image board: posts in a thumbnail grid with endless scroll, full-screen viewer, tag search with autocomplete. Uses the official API when you add your API key and user ID (Plugins > Rule34 > Settings); otherwise the post list, which may need the in-app browser for the site's captcha. Underage tags are always blocked.",
+  "hosts": ["(^|\\.)rule34\\.xxx$"],
+  "baseUrl": "https://rule34.xxx",
+  "engine": "booru",
+  "mediaType": "image",
+  "urls": {
+    "list": "https://rule34.xxx/index.php?page=post&s=list&tags=all",
+    "details": "https://rule34.xxx/index.php?page=post&s=view&id={id}",
+    "search": "https://rule34.xxx/index.php?page=post&s=list&tags={query}"
+  },
+  "settings": [
+    { "key": "api_key", "label": "API key", "secret": true,
+      "help": "rule34.xxx > My Account > Options > API Access Credentials: copy the api_key value." },
+    { "key": "user_id", "label": "User ID",
+      "help": "From the same line: the user_id value (digits)." }
+  ],
+  "search": {
+    "url": "https://rule34.xxx/index.php?page=post&s=list&tags={query}",
+    "mode": "tags",
+    "placeholder": "Tags, e.g. blonde_hair -sketch",
+    "autocomplete": { "url": "https://ac.rule34.xxx/autocomplete.php?q={term}", "value": "value", "label": "label", "minChars": 2, "max": 15 }
+  },
+  "booru": {
+    "tagsParam": "tags",
+    "postUrl": "https://rule34.xxx/index.php?page=post&s=view&id={id}",
+    "api": {
+      "url": "https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1",
+      "limit": 100,
+      "pageParam": "pid",
+      "limitParam": "limit",
+      "tagsParam": "tags",
+      "auth": { "api_key": "api_key", "user_id": "user_id" },
+      "authRequired": true
+    },
+    "html": {
+      "items": ".image-list span.thumb",
+      "link": "a[href]",
+      "image": "img",
+      "tagsAttr": "title",
+      "idRegex": "[?&]id=(\\d+)",
+      "perPage": 42,
+      "pageParam": "pid"
+    },
+    "post": {
+      "media": ["#image@src", "video#gelcomVideoPlayer source@src", "video source@src", "meta[property=og:image]@content"],
+      "original": ["li a:matchesOwn(^Original image$)@href", "a:matchesOwn(Original image)@href"]
+    }
+  },
+  "request": {
+    "userAgent": "auto",
+    "player": { "referer": true, "origin": false },
+    "block": {
+      "hint": "rule34.xxx shows a captcha to apps. Add your API key and user ID under Plugins > Rule34 > Settings, or open the list in the browser once.",
+      "statusMessages": { "403": "rule34.xxx asked for a captcha. Add your API key and user ID under Plugins > Rule34 > Settings, or open it in the browser." }
+    }
+  }
+}

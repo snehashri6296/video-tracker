@@ -1,0 +1,248 @@
+{
+  "schema": 1,
+  "id": "eporner",
+  "name": "Eporner",
+  "version": "1.0.0",
+  "author": "snehashri6296",
+  "description": "Eporner channel, search and listing pages (including Evil Angel Network). Title, thumbnail, duration, channel/studio and next page. Video pages expose MP4 sources on gvideo.eporner.com.",
+  "hosts": [
+    "(^|\\.)eporner\\.com$"
+  ],
+  "baseUrl": "https://www.eporner.com",
+  "engine": "html",
+  "urls": {
+    "list": "https://www.eporner.com/channel/evil-angel-network/",
+    "next": "https://www.eporner.com/channel/evil-angel-network/{page}/",
+    "details": "https://www.eporner.com/video-{id}/{slug}/",
+    "search": "https://www.eporner.com/search/{query}/"
+  },
+  "request": {
+    "userAgent": "browser",
+    "player": {
+      "referer": true,
+      "origin": true
+    },
+    "network": {
+      "hosts": [
+        "(^|\\.)gvideo\\.eporner\\.com$"
+      ]
+    }
+  },
+  "sourceName": [
+    {
+      "fromUrl": true,
+      "regex": "/channel/([^/]+)",
+      "replace": [
+        [
+          "-",
+          " "
+        ]
+      ],
+      "capitalize": true,
+      "template": "{} · Eporner"
+    },
+    {
+      "page": true,
+      "sel": "title",
+      "regex": "^(.*?)(?: Porn Videos)?(?: - |$)",
+      "template": "{} · Eporner"
+    },
+    {
+      "const": "Eporner"
+    }
+  ],
+  "list": {
+    "requireItems": true,
+    "items": {
+      "css": "div.mb[data-id], div.mb"
+    },
+    "fields": {
+      "id": [
+        {
+          "sel": "p.mbtit a, a[href*=/video-]",
+          "attr": "href",
+          "regex": "/video-([A-Za-z0-9]+)/"
+        },
+        {
+          "attr": "data-id"
+        }
+      ],
+      "key": [
+        {
+          "sel": "p.mbtit a, a[href*=/video-]",
+          "attr": "href",
+          "regex": "/video-([A-Za-z0-9]+)/",
+          "template": "eporner:{}"
+        },
+        {
+          "attr": "data-id",
+          "template": "eporner:{}"
+        }
+      ],
+      "title": [
+        {
+          "sel": "p.mbtit a",
+          "attr": [
+            "text",
+            "title"
+          ]
+        },
+        {
+          "sel": "a[href*=/video-] img",
+          "attr": "alt"
+        },
+        {
+          "sel": "a[href*=/video-]",
+          "attr": [
+            "title",
+            "text"
+          ]
+        }
+      ],
+      "link": {
+        "sel": "p.mbtit a, .mbcontent a[href*=/video-], a[href*=/video-]",
+        "attr": "href",
+        "abs": true
+      },
+      "thumbnail": [
+        {
+          "sel": ".mbcontent img, img",
+          "attr": [
+            "data-src",
+            "data-original",
+            "data-lazy",
+            "src"
+          ],
+          "abs": true
+        },
+        {
+          "sel": ".mbcontent img, img",
+          "srcset": true,
+          "abs": true
+        }
+      ],
+      "duration": {
+        "rule": {
+          "sel": "span.mbtim"
+        },
+        "durationFormat": "hms"
+      },
+      "studio": {
+        "sel": ".mb-uploader a, span.ischannel a"
+      }
+    },
+    "next": [
+      {
+        "sel": "link[rel=next]",
+        "attr": "href",
+        "abs": true
+      },
+      {
+        "sel": "a.nmnext, .numlist2 a.nmnext",
+        "attr": "href",
+        "abs": true
+      }
+    ]
+  },
+  "details": {
+    "fields": {
+      "title": [
+        {
+          "sel": "#video-info h1, h1",
+          "attr": "ownText"
+        },
+        {
+          "sel": "meta[property=og:title]",
+          "attr": "content",
+          "removeSuffix": [
+            " - EPORNER"
+          ]
+        }
+      ],
+      "thumbnail": {
+        "rule": {
+          "sel": "video#EPvideo, meta[property=og:image]",
+          "attr": [
+            "poster",
+            "content"
+          ],
+          "abs": true
+        },
+        "fill": true
+      },
+      "siteName": {
+        "const": "Eporner"
+      },
+      "studio": [
+        {
+          "sel": "#video-info-tags li.vit-channel a, li.vit-channel a"
+        },
+        {
+          "sel": ".mb-uploader a, span.ischannel a"
+        }
+      ],
+      "date": {
+        "sel": "script[type=application/ld+json]",
+        "attr": "html",
+        "regex": "\"uploadDate\"\\s*:\\s*\"([^\"]+)\""
+      },
+      "duration": [
+        {
+          "rule": {
+            "sel": "script[type=application/ld+json]",
+            "attr": "html",
+            "regex": "\"duration\"\\s*:\\s*\"([^\"]+)\""
+          },
+          "fill": true
+        },
+        {
+          "rule": {
+            "sel": "span.mbtim, span.vid-length"
+          },
+          "durationFormat": "hms",
+          "fill": true
+        }
+      ],
+      "performers": {
+        "sel": "#video-info-tags li.vit-pornstar a, li.vit-pornstar a"
+      },
+      "tags": {
+        "sel": "#video-info-tags li.vit-category a, #video-info-tags li.vit-tag a",
+        "minLen": 2,
+        "maxLen": 40
+      }
+    },
+    "streams": {
+      "type": "css",
+      "items": "video#EPvideo[data-vid], video[data-vid], a[href*=/dload/][href$=.mp4], meta[property=og:video], meta[property=og:video:url]",
+      "url": [
+        {
+          "attr": "data-vid",
+          "match": "\\.mp4",
+          "template": "https://gvideo.eporner.com/{}"
+        },
+        {
+          "attr": [
+            "src",
+            "content",
+            "href"
+          ],
+          "abs": true,
+          "match": "(?i)(\\.(mp4|m3u8)|/dload/)"
+        }
+      ],
+      "label": {
+        "attr": "href",
+        "regex": "(\\d{3,4})p",
+        "template": "{}p"
+      },
+      "labelDefault": "Video"
+    },
+    "streamOrder": "highestFirst",
+    "player": {
+      "preferStreamHost": "gvideo\\.eporner\\.com",
+      "minMainSeconds": 120
+    },
+    "download": "bestUpTo720"
+  }
+}

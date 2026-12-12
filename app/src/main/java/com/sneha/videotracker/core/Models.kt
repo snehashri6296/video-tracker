@@ -20,7 +20,31 @@ data class FeedItem(
     val studio: String? = null,
     /** True when the site only gives the day, not the time (ordering then keeps the site's order within a day). */
     val dateOnly: Boolean = false,
+    /** "image", "gif" or "video" for image-board posts; null = an ordinary video page. */
+    val mediaType: String? = null,
+    /** The picture / clip to show full screen (a booru's sample or original), when the listing gives it. */
+    val mediaUrl: String? = null,
+    /** The original file (for save / download), when the listing gives it. */
+    val fileUrl: String? = null,
+    /** Short extra line for the viewer, e.g. "Score 42 · explicit · 1920×1080". */
+    val info: String? = null,
+    /** Width / height of the picture, when known (lets the image grid reserve space before it loads). */
+    val aspect: Float? = null,
 )
+
+object MediaTypes {
+    const val IMAGE = "image"; const val GIF = "gif"; const val VIDEO = "video"
+    private val videoExt = Regex("""\.(mp4|webm|m4v|mov|mkv)(\?|#|$)""", RegexOption.IGNORE_CASE)
+    private val gifExt = Regex("""\.gif(\?|#|$)""", RegexOption.IGNORE_CASE)
+    /** Media type from a file URL's extension: video for mp4/webm, gif for .gif, image otherwise. */
+    fun fromUrl(url: String?): String = when {
+        url == null -> IMAGE
+        videoExt.containsMatchIn(url) -> VIDEO
+        gifExt.containsMatchIn(url) -> GIF
+        else -> IMAGE
+    }
+    fun isPicture(t: String?) = t == IMAGE || t == GIF
+}
 
 /** One page of a source. [next] is an opaque cursor for the following (older) page, or null when there is none. */
 data class FetchResult(val items: List<FeedItem>, val next: String?)

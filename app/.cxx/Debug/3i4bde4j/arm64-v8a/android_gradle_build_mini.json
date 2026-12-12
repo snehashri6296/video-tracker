@@ -1,0 +1,67 @@
+{
+  "buildFiles": [
+    "/workspace/repos/video-tracker-v3/app/src/main/cpp/CMakeLists.txt",
+    "/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/CMakeLists.txt",
+    "/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/cmake/build-info.cmake",
+    "/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/cmake/parakeet-config.cmake.in",
+    "/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/cmake/whisper-config.cmake.in",
+    "/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/ggml/CMakeLists.txt",
+    "/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/ggml/cmake/common.cmake",
+    "/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/ggml/cmake/ggml-config.cmake.in",
+    "/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/ggml/src/CMakeLists.txt",
+    "/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/ggml/src/ggml-cpu/CMakeLists.txt",
+    "/workspace/repos/video-tracker-v3/app/src/main/cpp/whisper.cpp/src/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/home/box/android-sdk/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/workspace/repos/video-tracker-v3/app/.cxx/Debug/3i4bde4j/arm64-v8a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/home/box/android-sdk/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/workspace/repos/video-tracker-v3/app/.cxx/Debug/3i4bde4j/arm64-v8a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "ggml-base::@74253485f3a7ec30fb13": {
+      "artifactName": "ggml-base",
+      "abi": "arm64-v8a",
+      "output": "/workspace/repos/video-tracker-v3/app/.cxx/Debug/3i4bde4j/arm64-v8a/whisper.cpp/ggml/src/libggml-base.a",
+      "runtimeFiles": []
+    },
+    "ggml-cpu::@74253485f3a7ec30fb13": {
+      "artifactName": "ggml-cpu",
+      "abi": "arm64-v8a",
+      "output": "/workspace/repos/video-tracker-v3/app/.cxx/Debug/3i4bde4j/arm64-v8a/whisper.cpp/ggml/src/libggml-cpu.a",
+      "runtimeFiles": []
+    },
+    "parakeet::@a8a66f5e841e94d32cb3": {
+      "artifactName": "parakeet",
+      "abi": "arm64-v8a",
+      "output": "/workspace/repos/video-tracker-v3/app/.cxx/Debug/3i4bde4j/arm64-v8a/whisper.cpp/src/libparakeet.a",
+      "runtimeFiles": []
+    },
+    "ggml::@74253485f3a7ec30fb13": {
+      "artifactName": "ggml",
+      "abi": "arm64-v8a",
+      "output": "/workspace/repos/video-tracker-v3/app/.cxx/Debug/3i4bde4j/arm64-v8a/whisper.cpp/ggml/src/libggml.a",
+      "runtimeFiles": []
+    },
+    "whisper::@a8a66f5e841e94d32cb3": {
+      "artifactName": "whisper",
+      "abi": "arm64-v8a",
+      "output": "/workspace/repos/video-tracker-v3/app/.cxx/Debug/3i4bde4j/arm64-v8a/whisper.cpp/src/libwhisper.a",
+      "runtimeFiles": []
+    },
+    "whisperjni::@6890427a1f51a3e7e1df": {
+      "artifactName": "whisperjni",
+      "abi": "arm64-v8a",
+      "output": "/workspace/repos/video-tracker-v3/app/build/intermediates/cxx/Debug/3i4bde4j/obj/arm64-v8a/libwhisperjni.so",
+      "runtimeFiles": []
+    }
+  }
+}

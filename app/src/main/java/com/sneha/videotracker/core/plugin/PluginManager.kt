@@ -53,6 +53,15 @@ class PluginManager(
         get() = state.optBoolean("firstRunOffered")
         set(v) { state.put("firstRunOffered", v); save() }
 
+    fun settingsOf(id: String): Map<String, String> = obj("settings").optJSONObject(id).toStringMap()
+    fun setSettings(id: String, values: Map<String, String>) {
+        obj("settings").put(id, JSONObject(values.mapValues { it.value.trim() }.filterValues { it.isNotEmpty() })); save(); pushSettings()
+    }
+    private fun pushSettings() {
+        val all = obj("settings")
+        Plugins.setSettings(all.keys().asSequence().associateWith { all.optJSONObject(it).toStringMap() })
+    }
+
     fun setEnabled(id: String, on: Boolean) { obj("enabled").put(id, on); save(); reload() }
     private fun setError(id: String, e: String?) { if (e == null) obj("errors").remove(id) else obj("errors").put(id, e); save() }
     fun reportError(id: String, e: String?) { setError(id, e); reload() }
@@ -80,6 +89,7 @@ class PluginManager(
         installed = ok.sortedBy { it.plugin.name.lowercase() }; rejected = bad
         Plugins.set(installed.filter { it.enabled }.map { it.plugin })
         Plugins.setKnown(known())
+        pushSettings()
     }
 
     /** Plugins known from cached indexes and the store, so sources can say "needs plugin X" before it's installed. */

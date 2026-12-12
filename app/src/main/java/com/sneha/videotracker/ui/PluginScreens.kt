@@ -3,6 +3,8 @@ package com.sneha.videotracker.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -27,6 +29,7 @@ fun PluginsScreen(vm: MainViewModel, onBack: () -> Unit, onStore: () -> Unit, sn
     val indexes by vm.indexUrls.collectAsStateWithLifecycle()
     var showAdd by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<String?>(null) }
+    var editSettings by remember { mutableStateOf<com.sneha.videotracker.core.plugin.SitePlugin?>(null) }
     LaunchedEffect(Unit) { vm.reloadPlugins() }
 
     Scaffold(
@@ -74,7 +77,10 @@ fun PluginsScreen(vm: MainViewModel, onBack: () -> Unit, onStore: () -> Unit, sn
                             Text("Last error: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             CopyErrorButton(it, "Copy error details")
                         }
-                        Row { Spacer(Modifier.weight(1f)); TextButton(onClick = { confirmRemove = p.id }) { Text("Remove") } }
+                        Row {
+                            if (p.settings.isNotEmpty()) TextButton(onClick = { editSettings = p }) { Text("Settings") }
+                            Spacer(Modifier.weight(1f)); TextButton(onClick = { confirmRemove = p.id }) { Text("Remove") }
+                        }
                     }
                 }
             }
@@ -118,6 +124,24 @@ fun PluginsScreen(vm: MainViewModel, onBack: () -> Unit, onStore: () -> Unit, sn
             },
             confirmButton = { TextButton(onClick = { vm.installPluginUrl(url) { showAdd = false } }, enabled = url.isNotBlank() && busy == null) { Text("Add") } },
             dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Cancel") } })
+    }
+    editSettings?.let { p ->
+        val values = remember(p.id) { mutableStateMapOf<String, String>().apply { putAll(vm.pluginSettings(p.id)) } }
+        AlertDialog(onDismissRequest = { editSettings = null },
+            title = { Text("${p.name} settings") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Kept only on this phone (not in backups).", style = MaterialTheme.typography.bodySmall)
+                    p.settings.forEach { st ->
+                        OutlinedTextField(values[st.key].orEmpty(), { values[st.key] = it }, singleLine = true, label = { Text(st.label) },
+                            visualTransformation = if (st.secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                            modifier = Modifier.fillMaxWidth())
+                        st.help?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.savePluginSettings(p.id, values.toMap()); editSettings = null }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { editSettings = null }) { Text("Cancel") } })
     }
     confirmRemove?.let { id ->
         AlertDialog(onDismissRequest = { confirmRemove = null }, title = { Text("Remove plugin?") },
