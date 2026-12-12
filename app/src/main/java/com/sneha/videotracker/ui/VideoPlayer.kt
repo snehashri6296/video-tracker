@@ -199,6 +199,7 @@ fun VideoPlayer(
             if (langVisible && langShownFor != null) Chip("Spoken: $langShownFor" + if (settings.translate) " → English" else "")
             modelProgress?.let { if (session != null) Chip("Downloading speech model ${(it * 100).toInt()}%") }
             subsState?.status?.takeIf { it != "NO_MODEL" }?.let { Chip(it) }
+            subsState?.progress?.let { Chip(it) }
             if (ccOn && settings.online && settings.groqKey.isBlank()) Chip("Add a Groq API key in Settings > Subtitles, or choose Offline")
         }
         indicator?.let { Text(it, color = Color.White, fontSize = 18.sp, modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) }

@@ -1,0 +1,76 @@
+{
+	"systeminfo": "WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | AVX512_BF16 = 1 | AMX_INT8 = 1 | OPENMP = 1 | REPACK = 1 | ",
+	"model": {
+		"type": "tiny",
+		"multilingual": true,
+		"vocab": 51865,
+		"audio": {
+			"ctx": 1500,
+			"state": 384,
+			"head": 6,
+			"layer": 4
+		},
+		"text": {
+			"ctx": 448,
+			"state": 384,
+			"head": 6,
+			"layer": 4
+		},
+		"mels": 80,
+		"ftype": 9
+	},
+	"params": {
+		"model": "ggml-tiny-q5_1.bin",
+		"language": "auto",
+		"translate": true
+	},
+	"result": {
+		"language": "es"
+	},
+	"transcription": [
+		{
+			"timestamps": {
+				"from": "00:00:00,000",
+				"to": "00:00:07,760"
+			},
+			"offsets": {
+				"from": 0,
+				"to": 7760
+			},
+			"text": " of the video. The name of the H-2 tentivo Jakin, which is in the inspiration of the H-2, also means"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:07,760",
+				"to": "00:00:15,120"
+			},
+			"offsets": {
+				"from": 7760,
+				"to": 15120
+			},
+			"text": " \"soul\" or \"dia\", is usually the ministries of the Catholic religion, having given these other denominations"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:15,120",
+				"to": "00:00:24,720"
+			},
+			"offsets": {
+				"from": 15120,
+				"to": 24720
+			},
+			"text": " to the uses of the ones that serve us in the health of Coculcan. The first is the H-2 or the second is the H-2, the"
+		},
+		{
+			"timestamps": {
+				"from": "00:00:24,720",
+				"to": "00:00:25,000"
+			},
+			"offsets": {
+				"from": 24720,
+				"to": 25000
+			},
+			"text": " Amen."
+		}
+	]
+}

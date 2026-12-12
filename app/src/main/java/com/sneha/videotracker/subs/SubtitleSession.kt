@@ -11,7 +11,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.IOException
 
-data class SubsState(val cues: List<SubtitleCue> = emptyList(), val status: String? = null, val language: String? = null, val stopped: Boolean = false)
+data class SubsState(val cues: List<SubtitleCue> = emptyList(), val status: String? = null, val language: String? = null, val stopped: Boolean = false,
+    /** Last finished chunk, e.g. "Chunk 1 done · 3 lines" or "Chunk 1: no speech found". */ val progress: String? = null)
 
 /**
  * Keeps subtitles a few chunks ahead of the playhead: reads ~25 s of audio, sends it to the engine, offsets the cues
@@ -67,11 +68,12 @@ class SubtitleSession(
             val range = ChunkPlanner.chunkRange(i, duration())
             if (range == null) { clock(1000); continue }
             val current = i == ChunkPlanner.chunkIndexFor(position())
+            val t0 = System.currentTimeMillis()
             try {
                 if (current) setStatus("Subtitles catching up… reading audio")
                 val pcm = read(range.first, range.last + 1)
                 if (current) setStatus("Subtitles catching up… recognising speech (${engine.name})")
-                if (pcm.size < 1600) { markDone(i, emptyList(), null); continue } // < 0.1 s: silence/end
+                if (pcm.size < 1600) { markDone(i, emptyList(), null); _state.value = _state.value.copy(progress = "Chunk ${i + 1}: no audio read"); continue } // < 0.1 s: silence/end
                 val r = engine.recognize(pcm, translate)
                 // Groq's translation answers in English, so ask once which language was spoken (cheap turbo transcription)
                 val groq = engine as? GroqEngine
@@ -79,7 +81,12 @@ class SubtitleSession(
                     detectedOnce = true; _state.value = _state.value.copy(language = GroqClient.languageLabel(l))
                 }
                 val lang = r.language?.takeUnless { translate && engine is GroqEngine && it.equals("english", true) && !detectedOnce }
-                markDone(i, ChunkPlanner.offsetCues(r.cues, range.first, range.last + 1), lang)
+                val placed = ChunkPlanner.offsetCues(r.cues, range.first, range.last + 1)
+                markDone(i, placed, lang)
+                val lines = placed.size
+                _state.value = _state.value.copy(progress = "Chunk ${i + 1} (${ChunkPlanner.fmt(range.first)}–${ChunkPlanner.fmt(range.last + 1)}) " +
+                    (if (lines == 0) "done: no speech found" else "done · $lines line${if (lines == 1) "" else "s"}") +
+                    " · took ${"%.1f".format(java.util.Locale.US, (System.currentTimeMillis() - t0) / 1000.0)} s")
                 failures = 0
                 if (_state.value.status?.startsWith("Subtitles catching up") == true || _state.value.status?.startsWith("No network") == true || _state.value.status?.startsWith("Groq is busy") == true) setStatus(null)
             } catch (e: CancellationException) { throw e

@@ -31,12 +31,12 @@ class SubtitleSessionTest {
         s.start()
         withTimeout(3000) { while (s.state.value.cues.size < 3) delay(10) }
         delay(100)
-        assertEquals(listOf(0L, 25_000L, 50_000L), reads.toList()) // current + 2 ahead, then waits
-        assertEquals(listOf(1000L, 26_000L, 51_000L), s.state.value.cues.map { it.startMs })
+        assertEquals(listOf(0L, 10_000L, 35_000L), reads.toList()) // current + 2 ahead, then waits
+        assertEquals(listOf(1000L, 11_000L, 36_000L), s.state.value.cues.map { it.startMs })
         assertEquals("Japanese", s.state.value.language)
         pos = 200_000; s.onSeek()
         withTimeout(3000) { while (s.state.value.cues.size < 6) delay(10) }
-        assertEquals(listOf(200_000L, 225_000L, 250_000L), reads.drop(3).take(3))
+        assertEquals(listOf(185_000L, 210_000L, 235_000L), reads.drop(3).take(3))
         s.stop(); scope.cancel()
     }
 

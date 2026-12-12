@@ -24,12 +24,19 @@ class BadApiKey(msg: String) : IOException(msg)
 /** Splits a video into fixed audio chunks and moves chunk-relative cues onto the video timeline. */
 object ChunkPlanner {
     const val CHUNK_MS = 25_000L
-    fun chunkIndexFor(positionMs: Long, chunkMs: Long = CHUNK_MS) = (positionMs.coerceAtLeast(0) / chunkMs).toInt()
+    /** The first chunk is short so the first subtitle line appears sooner. */
+    const val FIRST_CHUNK_MS = 10_000L
+    fun fmt(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }
+    fun chunkStart(i: Int): Long = if (i <= 0) 0 else FIRST_CHUNK_MS + (i - 1) * CHUNK_MS
+    fun chunkIndexFor(positionMs: Long): Int {
+        val p = positionMs.coerceAtLeast(0)
+        return if (p < FIRST_CHUNK_MS) 0 else 1 + ((p - FIRST_CHUNK_MS) / CHUNK_MS).toInt()
+    }
     /** [start, end) of chunk [i]; the last chunk stops at the duration when it is known. */
-    fun chunkRange(i: Int, durationMs: Long?, chunkMs: Long = CHUNK_MS): LongRange? {
-        val start = i * chunkMs
+    fun chunkRange(i: Int, durationMs: Long?): LongRange? {
+        val start = chunkStart(i)
         if (durationMs != null && durationMs > 0 && start >= durationMs) return null
-        val end = if (durationMs != null && durationMs > 0) minOf(start + chunkMs, durationMs) else start + chunkMs
+        val end = chunkStart(i + 1).let { e -> if (durationMs != null && durationMs > 0) minOf(e, durationMs) else e }
         return start until end
     }
     /** Shifts cues by the chunk start, clamps them inside the chunk, drops empty ones. */
@@ -205,6 +212,6 @@ class SubtitleCache(private val dir: File, private val maxFiles: Int = 300) {
     }
     companion object {
         fun sha1(s: String) = MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
-        fun key(video: String, mode: String, translate: Boolean) = "$video|$mode|${if (translate) "en" else "orig"}"
+        fun key(video: String, mode: String, translate: Boolean) = "$video|$mode|${if (translate) "en" else "orig"}|chunks-v2"
     }
 }

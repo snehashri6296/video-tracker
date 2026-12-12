@@ -23,11 +23,11 @@ class SubtitleQueueTest {
     @Test fun queueCappedAtTwoAhead() = runBlocking {
         assertEquals(2, SubtitleSession.MAX_AHEAD)
         val reads = CopyOnWriteArrayList<Long>(); val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-        val s = session(scope, Echo(), { 10_000L }, reads)
+        val s = session(scope, Echo(), { 12_000L }, reads)
         s.start()
         withTimeout(3000) { while (s.state.value.cues.size < 3) delay(10) }
         delay(200)
-        assertEquals("only the current chunk and 2 ahead", listOf(0L, 25_000L, 50_000L), reads.toList())
+        assertEquals("only the current chunk and 2 ahead", listOf(10_000L, 35_000L, 60_000L), reads.toList())
         s.stop(); scope.cancel()
     }
 
@@ -39,8 +39,8 @@ class SubtitleQueueTest {
         s.start(); delay(100)        // chunk 0 is being recognised
         pos = 300_000; s.onSeek()     // jump to chunk 12
         withTimeout(5000) { while (s.state.value.cues.isEmpty()) delay(10) }
-        assertEquals("first cue comes from the new position, the old chunk was dropped", 300_000L, s.state.value.cues.first().startMs)
-        assertTrue(s.state.value.cues.none { it.startMs < 300_000 })
+        assertEquals("first cue comes from the new position, the old chunk was dropped", 285_000L, s.state.value.cues.first().startMs)
+        assertTrue(s.state.value.cues.none { it.startMs < 285_000 })
         assertEquals("one recognition at a time", 1, e.peak)
         s.stop(); scope.cancel()
     }

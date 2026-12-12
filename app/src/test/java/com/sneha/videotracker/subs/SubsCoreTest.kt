@@ -17,11 +17,15 @@ class SubsCoreTest {
     @get:Rule val tmp = TemporaryFolder()
 
     @Test fun chunkTiming() {
-        assertEquals(0, ChunkPlanner.chunkIndexFor(0)); assertEquals(0, ChunkPlanner.chunkIndexFor(24_999)); assertEquals(1, ChunkPlanner.chunkIndexFor(25_000))
-        assertEquals(0L until 25_000L, ChunkPlanner.chunkRange(0, 60_000))
-        assertEquals(50_000L until 60_000L, ChunkPlanner.chunkRange(2, 60_000))
+        // first chunk 0–10 s, then 25 s chunks: 10–35, 35–60, …
+        assertEquals(0, ChunkPlanner.chunkIndexFor(0)); assertEquals(0, ChunkPlanner.chunkIndexFor(9_999)); assertEquals(1, ChunkPlanner.chunkIndexFor(10_000))
+        assertEquals(1, ChunkPlanner.chunkIndexFor(34_999)); assertEquals(2, ChunkPlanner.chunkIndexFor(35_000))
+        assertEquals(0L until 10_000L, ChunkPlanner.chunkRange(0, 60_000))
+        assertEquals(10_000L until 35_000L, ChunkPlanner.chunkRange(1, 60_000))
+        assertEquals(35_000L until 60_000L, ChunkPlanner.chunkRange(2, 60_000))
         assertNull(ChunkPlanner.chunkRange(3, 60_000))
-        assertEquals(75_000L until 100_000L, ChunkPlanner.chunkRange(3, null)) // live/unknown duration
+        assertEquals(60_000L until 85_000L, ChunkPlanner.chunkRange(3, null)) // live/unknown duration
+        assertEquals(35_000L until 40_000L, ChunkPlanner.chunkRange(2, 40_000))
     }
 
     @Test fun offsetsAndClamping() {

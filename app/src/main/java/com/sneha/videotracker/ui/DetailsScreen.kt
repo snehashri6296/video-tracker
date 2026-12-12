@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -148,7 +149,11 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
         val s = streams.getOrNull(streamIndex) ?: return@LaunchedEffect
         if (!playing) return@LaunchedEffect
         var pos = p.currentPosition
-        if (pos <= 0L && resumeKey.isNotEmpty() && com.sneha.videotracker.subs.SubsPrefs.state.value.resume) vm.loadPosition(resumeKey)?.let { (saved, dur) ->
+        // Room can resume this coroutine on its own thread; the player may only be touched on the main thread
+        val resumeAt = if (pos <= 0L && resumeKey.isNotEmpty() && com.sneha.videotracker.subs.SubsPrefs.state.value.resume)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { vm.loadPosition(resumeKey) } else null
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+        resumeAt?.let { (saved, dur) ->
             if (saved > 5_000 && (dur <= 0 || saved < dur - 10_000)) pos = saved
         }
         val hls = mediaSourceFor(p, s)
@@ -156,36 +161,23 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
         else p.setMediaItem(MediaItem.Builder().setUri(s.url).apply { if (s.isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build(), pos)
         p.prepare()
         p.play()
+        }
         while (true) { kotlinx.coroutines.delay(5000); if (p.isPlaying) vm.savePosition(resumeKey, p.currentPosition, p.duration) }
     }
     FullscreenEffect(fullscreen, forceLandscape = fullscreenByButton, rotationLocked = rotationLocked)
     val toggleFs = { if (fullscreen) { fullscreen = false; fullscreenByButton = false } else { fullscreen = true; fullscreenByButton = true } }
-    // One player UI that moves between the inline box and fullscreen without being recreated (same view, gestures,
-    // subtitle session), so going fullscreen or rotating never restarts anything.
-    val playerUi = remember(player) {
-        movableContentOf { isFs: Boolean ->
-            player?.let { p ->
-                VideoPlayer(p, streams.getOrNull(streamIndex), sniffedStream?.referer ?: d?.pageUrl ?: v?.video?.link, isFs, toggleFs,
-                    rotationLocked, { rotationLocked = !rotationLocked }, streams, streamIndex, { streamIndex = it; playing = true }, inPip)
-            }
-        }
-    }
-    @Composable fun Player(isFs: Boolean) = playerUi(isFs)
-    if (inPip && player != null) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) { Player(true) }
-        return
-    }
     BackHandler { if (fullscreen) { fullscreen = false; fullscreenByButton = false; if (orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !rotationLocked) context.findActivity()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT } else onBack() }
 
-    if (fullscreen && player != null) {
-        // Immersive: bars hidden by FullscreenEffect; keep the controls clear of a camera cutout
-        Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout)) {
-            Player(true)
-        }
-        return
-    }
-
-    Scaffold(
+    // v4.3.1: the player is composed exactly once, at one fixed place in the tree. Fullscreen and picture-in-picture
+    // only change where that same node is laid out (it is measured to the whole screen and drawn above the details),
+    // so going fullscreen, rotating or toggling CC never re-parents the player or its AndroidView.
+    val pipFull = inPip && player != null
+    val full = pipFull || (fullscreen && player != null && playing)
+    var slot by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var rootCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Box(Modifier.fillMaxSize().onGloballyPositioned { rootCoords = it }) {
+    if (!full) Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(d?.siteName ?: v?.networkName ?: v?.sourceName ?: "Video", maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -201,10 +193,16 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState())) {
             // Player / poster
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black), contentAlignment = Alignment.Center) {
-                if (playing && player != null) {
-                    Player(false)
-                } else {
+            // Placeholder: the player itself is laid out over this box (see the single player node below), never inside it
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)
+                .onGloballyPositioned { c ->
+                    val r = rootCoords
+                    if (r != null && r.isAttached && c.isAttached) {
+                        val o = r.localPositionOf(c, androidx.compose.ui.geometry.Offset.Zero)
+                        slot = androidx.compose.ui.geometry.Rect(o.x, o.y, o.x + c.size.width, o.y + c.size.height)
+                    }
+                }, contentAlignment = Alignment.Center) {
+                if (!(playing && player != null)) {
                     AsyncImage(d?.thumbnail ?: v?.video?.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     when {
                         state.loading -> CircularProgressIndicator()
@@ -307,6 +305,20 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+    // The one player node (inline over the placeholder, or expanded to the screen in fullscreen / PiP)
+    if (playing && player != null) {
+        val p = player!!
+        val m = if (full) Modifier.fillMaxSize().background(Color.Black).then(if (pipFull) Modifier else Modifier.windowInsetsPadding(WindowInsets.displayCutout))
+        else slot?.let { r ->
+            Modifier.offset { androidx.compose.ui.unit.IntOffset(r.left.toInt(), r.top.toInt()) }
+                .size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
+        } ?: Modifier.size(0.dp)
+        Box(m) {
+            VideoPlayer(p, streams.getOrNull(streamIndex), sniffedStream?.referer ?: d?.pageUrl ?: v?.video?.link, full, toggleFs,
+                rotationLocked, { rotationLocked = !rotationLocked }, streams, streamIndex, { streamIndex = it; playing = true }, inPip)
+        }
+    }
     }
 }
 

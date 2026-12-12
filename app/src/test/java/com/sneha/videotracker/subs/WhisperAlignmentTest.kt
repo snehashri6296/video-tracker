@@ -41,7 +41,7 @@ class WhisperAlignmentTest {
                 .body(body.toResponseBody("application/json".toMediaType())).build() }).build()
             val r = GroqClient("test", client = client).recognize(Pcm.wav(ShortArray(16_000 * 25)), translate = true)
             assertEquals("Spanish", GroqClient.languageLabel(r.language))
-            val range = ChunkPlanner.chunkRange(i, 75_000)!!
+            val range = (i * 25_000L) until ((i + 1) * 25_000L) // the fixture chunks are 25 s each
             cues += ChunkPlanner.offsetCues(r.cues, range.first, range.last + 1)
         }
         val whole = full()

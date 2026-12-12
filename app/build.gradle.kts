@@ -13,8 +13,8 @@ android {
         applicationId = "com.sneha.videotracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "4.3"
+        versionCode = 24
+        versionName = "4.3.1"
         // Offline subtitles: whisper.cpp is built for 64-bit ARM phones only
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static"); cppFlags += "-O3" } }
