@@ -34,3 +34,5 @@
 5047	24416	1797097986407920803	whisper.cpp/src/CMakeFiles/whisper.dir/whisper.cpp.o	f9c61b49c018f96e
 24416	24431	1797097986495919828	whisper.cpp/src/libwhisper.a	f7d7e6c73b1c9d64
 24431	24496	1797097986555919164	/workspace/repos/video-tracker-v3/app/build/intermediates/cxx/Debug/3i4bde4j/obj/arm64-v8a/libwhisperjni.so	152adff53a5be5f
+4	469	1797100317855867734	CMakeFiles/whisperjni.dir/whisper_jni.cpp.o	85736e9f096dae19
+469	569	1797100317951864731	/workspace/repos/video-tracker-v3/app/build/intermediates/cxx/Debug/3i4bde4j/obj/arm64-v8a/libwhisperjni.so	152adff53a5be5f

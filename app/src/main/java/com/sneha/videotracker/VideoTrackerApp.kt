@@ -51,6 +51,7 @@ class VideoTrackerApp : Application(), coil.ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         // Bound HTTP cache must be installed before the first request (plugins and page loads share that client)
         com.sneha.videotracker.core.SourceFetcher.installHttpCache(AppStorage.httpCacheDir(this))
         // Secure DNS (DoH) setting: Cloudflare unless changed

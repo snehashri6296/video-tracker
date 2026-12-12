@@ -6,6 +6,7 @@ import com.sneha.videotracker.core.subs.GroqClient
 import com.sneha.videotracker.core.subs.Pcm
 import com.sneha.videotracker.core.subs.SubtitleCue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,10 +51,15 @@ object WhisperJni {
     @JvmStatic external fun full(ctx: Long, samples: FloatArray, translate: Boolean, threads: Int): Array<String>?
     @JvmStatic external fun free(ctx: Long)
 
-    /** The native library needs ARMv8.2 dot-product; load it only on CPUs that have it. */
+    @Volatile var unavailableReason: String? = null
+    /** The native library is built for ARMv8.2 + dot-product + fp16 (no i8mm/SVE); load it only on CPUs that have those. */
     val available: Boolean by lazy {
-        val dot = runCatching { File("/proc/cpuinfo").readText().contains("asimddp") }.getOrDefault(false)
-        dot && android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a") && runCatching { System.loadLibrary("whisperjni"); true }.getOrElse { false }
+        val cpu = runCatching { File("/proc/cpuinfo").readText() }.getOrDefault("")
+        when {
+            !android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a") -> { unavailableReason = "Offline subtitles need a 64-bit ARM phone"; false }
+            !cpu.contains("asimddp") || !cpu.contains("asimdhp") -> { unavailableReason = "This phone's CPU lacks the dot-product/fp16 instructions offline subtitles need"; false }
+            else -> runCatching { System.loadLibrary("whisperjni"); true }.getOrElse { unavailableReason = "Couldn't load the speech engine: ${it.message}"; false }
+        }
     }
 
     fun parse(out: Array<String>): ChunkResult {
@@ -79,9 +85,23 @@ object ModelManager {
     fun dir(c: Context) = File(c.filesDir, "whisper")
     fun file(c: Context, m: WhisperModel) = File(dir(c), m.file)
     fun isReady(c: Context, m: WhisperModel) = file(c, m).let { it.exists() && it.length() == m.bytes }
+    /** Size + SHA-256 check before loading; the hash is computed once per file (a marker stores it). Throws and deletes a bad file. */
+    fun verify(c: Context, m: WhisperModel) {
+        val f = file(c, m); val mark = File(dir(c), m.file + ".sha256")
+        if (!f.exists()) throw NoModel()
+        if (f.length() != m.bytes) { delete(c, m); throw EngineFailed("The ${m.label.substringBefore(' ')} model file was incomplete and was removed. Download it again.") }
+        if (mark.exists() && mark.readText().trim() == m.sha256 && mark.lastModified() >= f.lastModified()) return
+        if (!sha256(f).equals(m.sha256, true)) { delete(c, m); throw EngineFailed("The ${m.label.substringBefore(' ')} model file was damaged and was removed. Download it again.") }
+        mark.writeText(m.sha256)
+    }
+    fun sha256(f: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { s -> val b = ByteArray(1 shl 20); while (true) { val n = s.read(b); if (n < 0) break; md.update(b, 0, n) } }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
     fun installed(c: Context) = WhisperModel.entries.filter { isReady(c, it) }
     fun partialBytes(c: Context, m: WhisperModel) = File(dir(c), m.file + ".part").length()
-    fun delete(c: Context, m: WhisperModel) { file(c, m).delete(); File(dir(c), m.file + ".part").delete() }
+    fun delete(c: Context, m: WhisperModel) { file(c, m).delete(); File(dir(c), m.file + ".part").delete(); File(dir(c), m.file + ".sha256").delete() }
     fun delete(c: Context) { dir(c).deleteRecursively() }
 
     fun onUnmeteredNetwork(c: Context): Boolean = runCatching {
@@ -99,6 +119,7 @@ object ModelManager {
             download(m.url, File(dir(c), m.file + ".part"), m.bytes, m.sha256, client) { p ->
                 downloads.value = downloads.value + (m to p); progress.value = p
             }.renameTo(f)
+            File(dir(c), m.file + ".sha256").writeText(m.sha256) // download() just verified it
             downloads.value = downloads.value - m; progress.value = null
         }
         f
@@ -130,26 +151,58 @@ object ModelManager {
     }
 }
 
+/**
+ * All whisper.cpp calls go through one dedicated thread with a large stack: one context per model, loaded once and
+ * reused, never two inferences at once (a context isn't thread-safe), nothing on the main thread. A breadcrumb file
+ * marks a native call in progress, so a native crash shows up in the crash log on the next start.
+ */
+object WhisperRunner {
+    private val executor = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(null, r, "whisper", 16L * 1024 * 1024).apply { priority = Thread.NORM_PRIORITY - 1 } }
+    private val dispatcher = executor.asCoroutineDispatcherCompat()
+    private var loadedModel: WhisperModel? = null
+    private var ctx = 0L
+    @Volatile var breadcrumb: File? = null
+
+    /** Big cores only: the 865 has 4 (1 prime + 3 performance); more threads just fight the little cores. */
+    fun threads() = Runtime.getRuntime().availableProcessors().let { if (it >= 8) 4 else (it / 2).coerceAtLeast(1) }
+
+    suspend fun run(context: Context, model: WhisperModel, pcm16k: ShortArray, translate: Boolean): ChunkResult = withContext(dispatcher) {
+        if (!WhisperJni.available) throw EngineFailed(WhisperJni.unavailableReason ?: "Offline subtitles aren't supported on this phone")
+        val f = ModelManager.file(context, model)
+        if (loadedModel != model || ctx == 0L) {
+            if (ctx != 0L) { WhisperJni.free(ctx); ctx = 0L; loadedModel = null }
+            ModelManager.verify(context, model) // size + SHA-256 (once per file); a bad file is deleted
+            crumb(context, "whisper init ${model.file} (${f.length()} bytes)")
+            ctx = try { WhisperJni.init(f.absolutePath) } catch (t: Throwable) { throw EngineFailed("Couldn't load the speech model: ${t.message ?: t.javaClass.simpleName}") }
+            crumb(context, null)
+            if (ctx == 0L) { ModelManager.delete(context, model); throw EngineFailed("The speech model couldn't be loaded and was removed. Download it again.") }
+            loadedModel = model
+        }
+        val samples = Pcm.toFloat(pcm16k)
+        crumb(context, "whisper_full ${model.file} samples=${samples.size} translate=$translate threads=${threads()}")
+        val out = try { WhisperJni.full(ctx, samples, translate, threads()) } catch (t: Throwable) { throw EngineFailed("Speech engine error: ${t.message ?: t.javaClass.simpleName}") }
+        crumb(context, null)
+        WhisperJni.parse(out ?: throw EngineFailed("The speech engine failed on this part"))
+    }
+
+    private fun crumb(c: Context, what: String?) {
+        val f = breadcrumb ?: File(c.filesDir, "native-breadcrumb.txt").also { breadcrumb = it }
+        runCatching { if (what == null) f.delete() else f.writeText("${System.currentTimeMillis()} $what") }
+    }
+}
+
+/** The engine can't run here or failed: show this message and stop subtitles (don't retry, don't crash). */
+class EngineFailed(msg: String) : Exception(msg)
+
+private fun java.util.concurrent.ExecutorService.asCoroutineDispatcherCompat() = this.asCoroutineDispatcher()
+
 class LocalWhisperEngine(private val context: Context, private val model: WhisperModel) : SpeechEngine {
     override val name = "On phone"
-    private val mutex = Mutex()
-    private var ctx: Long
-        get() = loaded[model] ?: 0L
-        set(v) { loaded.keys.filter { it != model }.forEach { k -> loaded.remove(k)?.let { WhisperJni.free(it) } }; loaded[model] = v }
-    companion object { private val loaded = java.util.concurrent.ConcurrentHashMap<WhisperModel, Long>() } // one model kept loaded across videos
-    override suspend fun recognize(pcm16k: ShortArray, translate: Boolean): ChunkResult = mutex.withLock {
-        if (!WhisperJni.available) throw IOException("Offline subtitles need a 64-bit ARMv8.2 phone")
+    override suspend fun recognize(pcm16k: ShortArray, translate: Boolean): ChunkResult {
         if (!ModelManager.isReady(context, model)) {
             if (ModelManager.installed(context).isEmpty() && ModelManager.downloads.value.isEmpty()) throw NoModel()
             ModelManager.ensure(context, model) // the picked model: resumes/finishes its download (Wi-Fi rule applies)
         }
-        val f = ModelManager.file(context, model)
-        withContext(Dispatchers.Default) {
-            if (ctx == 0L) ctx = WhisperJni.init(f.absolutePath)
-            if (ctx == 0L) throw IOException("Couldn't load the Whisper model")
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-            val out = WhisperJni.full(ctx, Pcm.toFloat(pcm16k), translate, threads) ?: throw IOException("Whisper failed on this chunk")
-            WhisperJni.parse(out)
-        }
+        return WhisperRunner.run(context, model, pcm16k, translate)
     }
 }

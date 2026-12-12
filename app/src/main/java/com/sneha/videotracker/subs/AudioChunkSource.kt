@@ -72,6 +72,7 @@ class AudioChunkSource(private val url: String, private val client: OkHttpClient
             val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
             codec.configure(fmt, null, null, 0); codec.start()
             var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var floatPcm = false
             val out = java.io.ByteArrayOutputStream()
             val info = MediaCodec.BufferInfo()
             var base: Long? = if (fromUs != null) 0L else null
@@ -90,7 +91,10 @@ class AudioChunkSource(private val url: String, private val client: OkHttpClient
                     }
                     val o = codec.dequeueOutputBuffer(info, 10_000)
                     when {
-                        o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> { codec.outputFormat.let { rate = it.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = it.getInteger(MediaFormat.KEY_CHANNEL_COUNT) } }
+                        o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> { codec.outputFormat.let {
+                            rate = it.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = it.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            floatPcm = it.containsKey(MediaFormat.KEY_PCM_ENCODING) && it.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_FLOAT
+                        } }
                         o >= 0 -> {
                             if (base == null) base = info.presentationTimeUs
                             val t = info.presentationTimeUs - base!!
@@ -104,7 +108,7 @@ class AudioChunkSource(private val url: String, private val client: OkHttpClient
                 }
             } finally { runCatching { codec.stop() }; codec.release() }
             val b = out.toByteArray()
-            val pcm = ShortArray(b.size / 2) { ((b[it * 2 + 1].toInt() shl 8) or (b[it * 2].toInt() and 0xff)).toShort() }
+            val pcm = if (floatPcm) Pcm.floatBytesToShorts(b) else Pcm.s16BytesToShorts(b)
             return Pcm.toMono16k(pcm, rate, ch)
         } finally { ex.release() }
     }
@@ -112,7 +116,7 @@ class AudioChunkSource(private val url: String, private val client: OkHttpClient
 
 /** Random-access reads over HTTP range requests (512 KB blocks, small LRU), for MediaExtractor. */
 private class HttpMediaSource(private val url: String, private val client: OkHttpClient, private val headers: Map<String, String>) : MediaDataSource() {
-    private val block = 512 * 1024
+    private val block = 1024 * 1024
     private val cache = object : LinkedHashMap<Long, ByteArray>(16, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<Long, ByteArray>?) = size > 12 }
     private var size = -1L
 
@@ -127,7 +131,9 @@ private class HttpMediaSource(private val url: String, private val client: OkHtt
             if (r.code == 416) return ByteArray(0)
             if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
             if (size < 0) size = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: r.body?.contentLength() ?: -1
-            val bytes = if (r.code == 206) r.body!!.bytes() else r.body!!.byteStream().use { s -> s.skip(from); s.readNBytesCompat(block) }
+            // A server that ignores Range would make every read download the file from the start
+            if (r.code != 206 && from > 0) throw IOException("The video server doesn't allow seeking, so subtitles can't read ahead")
+            val bytes = if (r.code == 206) r.body!!.bytes() else r.body!!.byteStream().use { s -> s.readNBytesCompat(block) }
             cache[idx] = bytes; bytes
         }
     }

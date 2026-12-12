@@ -148,7 +148,7 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
         val s = streams.getOrNull(streamIndex) ?: return@LaunchedEffect
         if (!playing) return@LaunchedEffect
         var pos = p.currentPosition
-        if (pos <= 0L && resumeKey.isNotEmpty()) vm.loadPosition(resumeKey)?.let { (saved, dur) ->
+        if (pos <= 0L && resumeKey.isNotEmpty() && com.sneha.videotracker.subs.SubsPrefs.state.value.resume) vm.loadPosition(resumeKey)?.let { (saved, dur) ->
             if (saved > 5_000 && (dur <= 0 || saved < dur - 10_000)) pos = saved
         }
         val hls = mediaSourceFor(p, s)
@@ -160,8 +160,17 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     }
     FullscreenEffect(fullscreen, forceLandscape = fullscreenByButton, rotationLocked = rotationLocked)
     val toggleFs = { if (fullscreen) { fullscreen = false; fullscreenByButton = false } else { fullscreen = true; fullscreenByButton = true } }
-    @Composable fun Player(isFs: Boolean) = VideoPlayer(player!!, streams.getOrNull(streamIndex), sniffedStream?.referer ?: d?.pageUrl ?: v?.video?.link, isFs, toggleFs,
-        rotationLocked, { rotationLocked = !rotationLocked }, streams, streamIndex, { streamIndex = it; playing = true }, inPip)
+    // One player UI that moves between the inline box and fullscreen without being recreated (same view, gestures,
+    // subtitle session), so going fullscreen or rotating never restarts anything.
+    val playerUi = remember(player) {
+        movableContentOf { isFs: Boolean ->
+            player?.let { p ->
+                VideoPlayer(p, streams.getOrNull(streamIndex), sniffedStream?.referer ?: d?.pageUrl ?: v?.video?.link, isFs, toggleFs,
+                    rotationLocked, { rotationLocked = !rotationLocked }, streams, streamIndex, { streamIndex = it; playing = true }, inPip)
+            }
+        }
+    }
+    @Composable fun Player(isFs: Boolean) = playerUi(isFs)
     if (inPip && player != null) {
         Box(Modifier.fillMaxSize().background(Color.Black)) { Player(true) }
         return
@@ -169,7 +178,8 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     BackHandler { if (fullscreen) { fullscreen = false; fullscreenByButton = false; if (orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !rotationLocked) context.findActivity()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT } else onBack() }
 
     if (fullscreen && player != null) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // Immersive: bars hidden by FullscreenEffect; keep the controls clear of a camera cutout
+        Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout)) {
             Player(true)
         }
         return

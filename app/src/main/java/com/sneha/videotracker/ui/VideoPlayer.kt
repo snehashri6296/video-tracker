@@ -98,6 +98,7 @@ fun VideoPlayer(
     var speed by remember(player) { mutableFloatStateOf(player.playbackParameters.speed) }
     var ccOn by remember(settings.enabled) { mutableStateOf(settings.enabled) }
     var viewRef by remember { mutableStateOf<PlayerView?>(null) }
+    var panel by remember { mutableStateOf(false) }
     fun show(t: String) { indicator = t; indicatorAt = System.currentTimeMillis() }
     LaunchedEffect(indicatorAt) { delay(900); if (System.currentTimeMillis() - indicatorAt >= 850) indicator = null }
 
@@ -183,9 +184,10 @@ fun VideoPlayer(
                 v.player = player; v.resizeMode = fit.resize
                 v.useController = !locked && !inPip
             },
+            onRelease = { it.player = null },
             modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom },
         )
-        if (!inPip) GestureLayer(player, locked, activity, onTap = { viewRef?.let { if (it.isControllerFullyVisible) it.hideController() else it.showController() } },
+        if (!inPip && (!controls || locked)) GestureLayer(player, locked, activity, onTap = { viewRef?.let { if (it.isControllerFullyVisible) it.hideController() else it.showController() } },
             onZoom = { z -> zoom = (zoom * z).coerceIn(1f, 4f); show("Zoom ${(zoom * 100).toInt()}%") }, show = ::show)
 
         // Subtitles
@@ -206,26 +208,25 @@ fun VideoPlayer(
                 Text("🔓 Unlock", color = Color.White)
             }
         } else if (controls && !inPip) {
-            Row(Modifier.align(Alignment.TopEnd).fillMaxWidth().background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            // A few quick buttons; everything else is in the settings panel (a bottom sheet drawn above the video)
+            Row(Modifier.align(Alignment.TopEnd).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Btn("🔒") { locked = true; viewRef?.hideController(); show("Screen locked") }
-                Btn(if (rotationLocked) "⟲ Locked" else "⟲ Auto") { onToggleRotationLock() }
-                Btn(fit.label) { fit = FitMode.entries[(fit.ordinal + 1) % FitMode.entries.size]; zoom = 1f; show(fit.label) }
-                Menu(if (speed == 1f) "1x" else "${speed}x", SPEEDS.map { (if (it == 1f) "Normal" else "${it}x") to (it == speed) }) { i ->
-                    speed = SPEEDS[i]; player.setPlaybackSpeed(speed); show("Speed ${speed}x")
-                }
-                QualityMenu(player, streams, streamIndex, onPickStream)
-                AudioMenu(player)
-                Menu("CC" + if (ccOn) " ●" else "", listOf((if (ccOn) "Subtitles off" else "Subtitles on") to false) + SubsSize.entries.map { "Size: ${it.label}" to (it == settings.size) } +
-                        listOf((if (settings.translate) "Show original language" else "Translate to English") to false)) { i ->
-                    when {
-                        i == 0 -> ccOn = !ccOn
-                        i <= SubsSize.entries.size -> SubsPrefs.update(context) { it.copy(size = SubsSize.entries[i - 1]) }
-                        else -> SubsPrefs.update(context) { it.copy(translate = !it.translate) }
-                    }
-                }
+                Btn(if (ccOn) "CC ●" else "CC") { ccOn = !ccOn; show(if (ccOn) "Subtitles on" else "Subtitles off") }
                 if (android.os.Build.VERSION.SDK_INT >= 26 && activity != null) Btn("PiP") { enterPip(activity) }
+                Btn("⚙") { panel = true }
             }
+        }
+    }
+    if (panel) {
+        val tracks = rememberTracks(player)
+        PlayerPanelSheet(onDismiss = { panel = false }) {
+            PlayerPanelContent(
+                speed = speed, onSpeed = { speed = it; player.setPlaybackSpeed(it) },
+                fit = fit, onFit = { fit = it; zoom = 1f }, zoom = zoom, onResetZoom = { zoom = 1f },
+                rotationLocked = rotationLocked, onToggleRotationLock = onToggleRotationLock,
+                quality = qualityOptions(player, tracks, streams, streamIndex, onPickStream), audio = audioOptions(player, tracks),
+                ccOn = ccOn, onCc = { ccOn = it }, settings = settings, onSettings = { f -> SubsPrefs.update(context, f) },
+            )
         }
     }
 }
@@ -237,59 +238,6 @@ internal object PlayerPos { @Volatile var position = 0L; @Volatile var duration 
     modifier = Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
 
 @Composable private fun Btn(t: String, onClick: () -> Unit) = TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(t, color = Color.White, fontSize = 13.sp) }
-
-@Composable private fun Menu(label: String, items: List<Pair<String, Boolean>>, onPick: (Int) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Btn(label) { open = true }
-        DropdownMenu(open, { open = false }) {
-            items.forEachIndexed { i, (t, sel) -> DropdownMenuItem(text = { Text(if (sel) "✓ $t" else t) }, onClick = { open = false; onPick(i) }) }
-        }
-    }
-}
-
-@OptIn(UnstableApi::class)
-@Composable private fun QualityMenu(player: ExoPlayer, streams: List<Stream>, streamIndex: Int, onPickStream: (Int) -> Unit) {
-    var tracks by remember { mutableStateOf(player.currentTracks) }
-    DisposableEffect(player) {
-        val l = object : Player.Listener { override fun onTracksChanged(t: androidx.media3.common.Tracks) { tracks = t } }
-        player.addListener(l); onDispose { player.removeListener(l) }
-    }
-    val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
-    val options = mutableListOf<Pair<String, () -> Unit>>()
-    val hasOverride = player.trackSelectionParameters.overrides.keys.any { it.type == C.TRACK_TYPE_VIDEO }
-    if (groups.any { it.length > 1 }) options += ((if (!hasOverride) "✓ " else "") + "Auto") to { player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build() }
-    groups.forEach { g ->
-        if (g.length > 1) (0 until g.length).sortedByDescending { g.getTrackFormat(it).height }.forEach { i ->
-            val f = g.getTrackFormat(i)
-            options += ((if (hasOverride && g.isTrackSelected(i)) "✓ " else "") + "${f.height}p" + (if (f.bitrate > 0) " · ${f.bitrate / 1000} kbps" else "")) to {
-                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
-            }
-        }
-    }
-    if (streams.size > 1) streams.forEachIndexed { i, s -> options += ((if (i == streamIndex) "✓ " else "") + "Stream: ${s.label}") to { onPickStream(i) } }
-    if (options.isEmpty()) return
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Btn("Quality") { open = true }
-        DropdownMenu(open, { open = false }) { options.forEach { (t, a) -> DropdownMenuItem(text = { Text(t) }, onClick = { open = false; a() }) } }
-    }
-}
-
-@OptIn(UnstableApi::class)
-@Composable private fun AudioMenu(player: ExoPlayer) {
-    var tracks by remember { mutableStateOf(player.currentTracks) }
-    DisposableEffect(player) {
-        val l = object : Player.Listener { override fun onTracksChanged(t: androidx.media3.common.Tracks) { tracks = t } }
-        player.addListener(l); onDispose { player.removeListener(l) }
-    }
-    val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { g to it } }
-    if (audio.size < 2) return
-    Menu("Audio", audio.map { (g, i) -> val f = g.getTrackFormat(i); (listOfNotNull(f.label, f.language).joinToString(" · ").ifBlank { "Track ${i + 1}" }) to g.isTrackSelected(i) }) { k ->
-        val (g, i) = audio[k]
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
-    }
-}
 
 @Composable
 private fun GestureLayer(player: ExoPlayer, locked: Boolean, activity: Activity?, onTap: () -> Unit, onZoom: (Float) -> Unit, show: (String) -> Unit) {

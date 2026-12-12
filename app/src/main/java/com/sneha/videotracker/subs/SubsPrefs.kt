@@ -17,6 +17,7 @@ data class SubsSettings(
     val backgroundAudio: Boolean = true,
     val pip: Boolean = true,
     val mobileDownload: Boolean = false,
+    val resume: Boolean = true,
 ) {
     /** Which engine Auto resolves to. */
     val online: Boolean get() = when (mode) { SubsMode.ONLINE -> true; SubsMode.OFFLINE -> false; SubsMode.AUTO -> groqKey.isNotBlank() }
@@ -43,6 +44,7 @@ object SubsPrefs {
             backgroundAudio = p.getBoolean("bg_audio", true),
             pip = p.getBoolean("pip", true),
             mobileDownload = p.getBoolean("mobile_dl", false),
+            resume = p.getBoolean("resume", true),
         )
         loaded = true
     }
@@ -53,6 +55,6 @@ object SubsPrefs {
         c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putBoolean("enabled", s.enabled).putString("mode", s.mode.name).putString("groq_key", s.groqKey.trim())
             .putBoolean("translate", s.translate).putString("size", s.size.name).putString("model", s.model.name)
-            .putBoolean("bg_audio", s.backgroundAudio).putBoolean("pip", s.pip).putBoolean("mobile_dl", s.mobileDownload).apply()
+            .putBoolean("bg_audio", s.backgroundAudio).putBoolean("pip", s.pip).putBoolean("mobile_dl", s.mobileDownload).putBoolean("resume", s.resume).apply()
     }
 }

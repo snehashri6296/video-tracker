@@ -102,6 +102,12 @@ object Pcm {
             (mono[i0] * (1 - t) + mono[i1] * t).toInt().coerceIn(-32768, 32767).toShort()
         }
     }
+    fun s16BytesToShorts(b: ByteArray) = ShortArray(b.size / 2) { ((b[it * 2 + 1].toInt() shl 8) or (b[it * 2].toInt() and 0xff)).toShort() }
+    /** Decoders asked for (or defaulting to) float PCM: little-endian float32 in -1..1. */
+    fun floatBytesToShorts(b: ByteArray): ShortArray {
+        val fb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        return ShortArray(fb.remaining()) { (fb.get(it).coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
+    }
     fun toFloat(s: ShortArray) = FloatArray(s.size) { s[it] / 32768f }
 }
 

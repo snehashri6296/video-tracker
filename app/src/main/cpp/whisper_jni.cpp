@@ -8,7 +8,8 @@ Java_com_sneha_videotracker_subs_WhisperJni_init(JNIEnv *env, jclass, jstring pa
     const char *p = env->GetStringUTFChars(path, nullptr);
     whisper_context_params cp = whisper_context_default_params();
     cp.use_gpu = false;
-    whisper_context *ctx = whisper_init_from_file_with_params(p, cp);
+    whisper_context *ctx = nullptr;
+    try { ctx = whisper_init_from_file_with_params(p, cp); } catch (...) { ctx = nullptr; }
     env->ReleaseStringUTFChars(path, p);
     return reinterpret_cast<jlong>(ctx);
 }
@@ -22,7 +23,9 @@ Java_com_sneha_videotracker_subs_WhisperJni_free(JNIEnv *, jclass, jlong ctx) {
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_sneha_videotracker_subs_WhisperJni_full(JNIEnv *env, jclass, jlong handle, jfloatArray samples, jboolean translate, jint threads) {
     auto *ctx = reinterpret_cast<whisper_context *>(handle);
-    if (!ctx) return nullptr;
+    if (!ctx || !samples) return nullptr;
+    jsize n0 = env->GetArrayLength(samples);
+    if (n0 < 1600) return nullptr; // < 0.1 s
     whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     p.translate = translate;
     p.language = "auto";
@@ -32,7 +35,9 @@ Java_com_sneha_videotracker_subs_WhisperJni_full(JNIEnv *env, jclass, jlong hand
     p.suppress_blank = true;
     jsize n = env->GetArrayLength(samples);
     jfloat *data = env->GetFloatArrayElements(samples, nullptr);
-    int rc = whisper_full(ctx, p, data, n);
+    if (!data) return nullptr;
+    int rc = -1;
+    try { rc = whisper_full(ctx, p, data, n); } catch (...) { rc = -2; }
     env->ReleaseFloatArrayElements(samples, data, JNI_ABORT);
     if (rc != 0) return nullptr;
     int segs = whisper_full_n_segments(ctx);
