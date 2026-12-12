@@ -1,0 +1,227 @@
+{
+  "schema": 1,
+  "id": "familypornhd",
+  "name": "FamilyPornHD",
+  "version": "1.3.0",
+  "author": "snehashri6296",
+  "description": "Homepage and category listings: title, studio, publish date and video link, plus next-page. Video pages use the watchstreamhd.com player iframe (not ad popups). Pornstars are read from the video page. 1.2.0: the app loads the player iframe directly, skips ads and plays the real stream in the app. 1.3.0: thumbnails also read lazy-loaded images (data-src, srcset, noscript) and fall back to the video page image.",
+  "hosts": [
+    "(^|\\.)familypornhd\\.com$"
+  ],
+  "baseUrl": "https://familypornhd.com",
+  "engine": "html",
+  "urls": {
+    "list": "https://familypornhd.com/",
+    "next": "https://familypornhd.com/page/{page}/",
+    "details": "https://familypornhd.com/{slug}/"
+  },
+  "request": {
+    "userAgent": "browser",
+    "player": {
+      "referer": true,
+      "origin": true
+    }
+  },
+  "sourceName": [
+    {
+      "page": true,
+      "sel": "title",
+      "regex": "^(.*?)(?: - |$)",
+      "template": "{} · FamilyPornHD"
+    },
+    {
+      "const": "FamilyPornHD"
+    }
+  ],
+  "list": {
+    "requireItems": true,
+    "items": {
+      "css": "article.entry-tpl-grid, article.post.type-post"
+    },
+    "fields": {
+      "id": {
+        "attr": "class",
+        "regex": "post-(\\d+)"
+      },
+      "key": {
+        "attr": "class",
+        "regex": "post-(\\d+)",
+        "template": "fphd:{}"
+      },
+      "title": [
+        {
+          "sel": "h3.entry-title a, h2.entry-title a, .entry-title a",
+          "attr": [
+            "text",
+            "title"
+          ]
+        },
+        {
+          "sel": "a.g1-frame, .entry-featured-media a",
+          "attr": "title"
+        },
+        {
+          "sel": "img",
+          "attr": "alt"
+        }
+      ],
+      "link": {
+        "sel": "h3.entry-title a, h2.entry-title a, .entry-title a, a.g1-frame, .entry-featured-media a",
+        "attr": "href",
+        "abs": true
+      },
+      "thumbnail": [
+        {
+          "sel": "img.wp-post-image, .entry-featured-media img, img",
+          "attr": [
+            "data-src",
+            "data-lazy-src",
+            "data-original",
+            "src"
+          ],
+          "abs": true
+        },
+        {
+          "sel": "img.wp-post-image, .entry-featured-media img, img",
+          "attr": [
+            "data-srcset",
+            "data-lazy-srcset",
+            "srcset"
+          ],
+          "abs": true
+        },
+        {
+          "sel": "noscript img",
+          "attr": [
+            "src",
+            "data-src"
+          ],
+          "abs": true
+        },
+        {
+          "sel": "a.g1-frame[style], .entry-featured-media [style]",
+          "attr": "style",
+          "regex": "url\\(['\"]?([^'\")]+)",
+          "abs": true
+        }
+      ],
+      "date": {
+        "sel": "time.entry-date, time",
+        "attr": [
+          "datetime",
+          "text"
+        ]
+      },
+      "studio": {
+        "sel": "a.entry-category"
+      }
+    },
+    "next": [
+      {
+        "sel": "link[rel=next]",
+        "attr": "href",
+        "abs": true
+      },
+      {
+        "sel": "a[rel=next], .g1-pagination a.next, nav.g1-pagination a.next",
+        "attr": "href",
+        "abs": true
+      }
+    ]
+  },
+  "details": {
+    "fields": {
+      "title": [
+        {
+          "sel": "h1.entry-title, article.entry-tpl-classic h1, h1",
+          "attr": "ownText"
+        },
+        {
+          "sel": "meta[property=og:title]",
+          "attr": "content",
+          "regex": "^(.*?)(?: - [^-]+)?$"
+        }
+      ],
+      "thumbnail": [
+        {
+          "sel": "meta[property=og:image]",
+          "attr": "content"
+        },
+        {
+          "sel": "meta[name=twitter:image]",
+          "attr": "content"
+        },
+        {
+          "sel": ".entry-content img, article img.wp-post-image",
+          "attr": [
+            "data-src",
+            "data-lazy-src",
+            "src"
+          ],
+          "abs": true
+        }
+      ],
+      "siteName": {
+        "const": "FamilyPornHD"
+      },
+      "studio": [
+        {
+          "sel": "nav.g1-breadcrumbs a[href*=/category/]"
+        },
+        {
+          "sel": "h2",
+          "regex": "More From:\\s*(.+)"
+        }
+      ],
+      "date": [
+        {
+          "sel": "meta[property=article:published_time]",
+          "attr": "content"
+        },
+        {
+          "sel": "article.entry-tpl-classic .entry-header-01 time.entry-date, article.post .entry-header-01 time.entry-date",
+          "attr": [
+            "datetime",
+            "text"
+          ]
+        }
+      ],
+      "performers": {
+        "sel": ".entry-content p:contains(Pornstar) strong"
+      },
+      "description": {
+        "rule": {
+          "sel": ".entry-content p:contains(Pornstar), meta[property=og:description]",
+          "attr": [
+            "text",
+            "content"
+          ]
+        },
+        "fill": true
+      },
+      "tags": {
+        "sel": "article.entry-tpl-classic .entry-tags a, .entry-tags a",
+        "minLen": 2,
+        "maxLen": 40
+      }
+    },
+    "streams": {
+      "type": "css",
+      "items": "video source[src], video[src], .entry-content .embed-container iframe[src], .entry-content iframe[src]",
+      "url": {
+        "attr": [
+          "src",
+          "content"
+        ],
+        "abs": true,
+        "notMatch": "(?i)(doubleclick|googlesyndication|popads|popunder|exoclick|trafficjunky|juicyads|propeller|popcash|adcash|clickadu|adnxs|adservice|outbrain|taboola|wpadmngr|advert)"
+      },
+      "labelDefault": "Video"
+    },
+    "download": "bestUpTo720",
+    "player": {
+      "embedSelector": ".entry-content .embed-container iframe[src], .entry-content iframe[src]",
+      "minMainSeconds": 120
+    }
+  }
+}

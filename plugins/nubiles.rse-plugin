@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "nubiles",
   "name": "Nubiles network",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "snehashri6296",
-  "description": "Nubiles-family gallery pages; each card names its sub-site (MomsTeachSex, MyFamilyPies …) so the network gets sub-sites automatically. Trailers play and download.",
+  "description": "Nubiles network recent videos (/video/recent/ and sub-site filters /video/recent/website/N). 1.1.0: the site's 'Websites' filter menu links (/video/recent/website/N with site icons) were being picked up as videos, so each page showed 25 fake entries before the 12 real videos. Listings now read only the video cards (div.content-grid-item): title, link, lazy-loaded thumbnail (data-srcset), models, sub-site and date, with next page /video/recent/{offset}. Video pages: title, description without Show More/Show Less, only this video's models, categories, and the public trailer MP4s (480p-720p). Full-length videos are members-only; each card names its sub-site so the network gets sub-sites automatically.",
   "hosts": [
     "(^|\\.)nubiles-porn\\.com$",
     "(^|\\.)nubiles\\.net$",
@@ -38,10 +38,10 @@
     "(^|\\.)familyswap\\.com$"
   ],
   "baseUrl": "https://nubiles-porn.com",
-  "engine": "htmlScanner",
+  "engine": "html",
   "urls": {
-    "list": "https://nubiles-porn.com/video/gallery",
-    "next": "https://nubiles-porn.com/video/gallery/{offset}",
+    "list": "https://nubiles-porn.com/video/recent/",
+    "next": "https://nubiles-porn.com/video/recent/{offset}",
     "details": "https://nubiles-porn.com/video/watch/{id}/{slug}"
   },
   "request": {
@@ -52,24 +52,150 @@
     }
   },
   "list": {
-    "cardStudio": {
-      "sel": "a.site-link, .site-link, .site-name, .sitename, [class*=site-name] a, [class*=sitename] a",
-      "minLen": 2,
-      "maxLen": 60
+    "requireItems": true,
+    "items": {
+      "css": "div.content-grid-item:has(span.title a[href*=/video/watch/])"
     },
-    "next": "generic"
-  },
-  "details": {
     "fields": {
+      "id": {
+        "sel": "span.title a[href*=/video/watch/], a[href*=/video/watch/]",
+        "attr": "href",
+        "regex": "/video/watch/(\\d+)/"
+      },
+      "key": {
+        "sel": "span.title a[href*=/video/watch/], a[href*=/video/watch/]",
+        "attr": "href",
+        "regex": "/video/watch/(\\d+)/",
+        "template": "nubiles:{}"
+      },
+      "title": [
+        {
+          "sel": "figcaption span.title a",
+          "attr": [
+            "text",
+            "title"
+          ]
+        },
+        {
+          "sel": "img.content-grid-image, img",
+          "attr": "alt"
+        }
+      ],
+      "link": {
+        "sel": "figcaption span.title a[href*=/video/watch/], a[href*=/video/watch/]",
+        "attr": "href",
+        "abs": true
+      },
+      "thumbnail": [
+        {
+          "sel": "img.content-grid-image, .img-wrapper img, img",
+          "attr": [
+            "data-srcset",
+            "srcset"
+          ]
+        },
+        {
+          "sel": "img.content-grid-image, .img-wrapper img, img",
+          "attr": [
+            "data-src",
+            "data-original",
+            "data-lazy-src",
+            "src"
+          ],
+          "abs": true
+        }
+      ],
+      "date": {
+        "sel": "figcaption span.date, span.date"
+      },
       "studio": {
-        "sel": "a.site-link, .content-pane-title a.site-link, .site-name a, .sitename a",
+        "sel": "figcaption a.site-link, a.site-link",
         "removeSuffix": [
           ".com",
           ".net"
         ],
         "minLen": 2,
         "maxLen": 60
+      },
+      "performers": {
+        "sel": "figcaption .models a, .models a.model",
+        "minLen": 2,
+        "maxLen": 40
       }
-    }
+    },
+    "next": [
+      {
+        "sel": "a.page-link.next",
+        "attr": "href",
+        "abs": true
+      },
+      {
+        "sel": "link[rel=next]",
+        "attr": "href",
+        "abs": true
+      }
+    ]
+  },
+  "details": {
+    "fields": {
+      "title": {
+        "sel": ".content-pane-title h2"
+      },
+      "description": {
+        "sel": ".content-pane-description > .content, .content-pane-description .content"
+      },
+      "studio": {
+        "sel": ".content-pane-title a.site-link",
+        "removeSuffix": [
+          ".com",
+          ".net"
+        ],
+        "minLen": 2,
+        "maxLen": 60
+      },
+      "date": {
+        "sel": ".content-pane-title span.date"
+      },
+      "performers": {
+        "sel": ".content-pane-performers a, .content-pane-title a.content-pane-performer",
+        "minLen": 2,
+        "maxLen": 40
+      },
+      "tags": {
+        "sel": "div.categories a[href*=/video/category/]",
+        "minLen": 2,
+        "maxLen": 40
+      },
+      "thumbnail": {
+        "rule": {
+          "sel": "meta[property=og:image], .watch-page-video-container video[poster]",
+          "attr": [
+            "content",
+            "poster"
+          ],
+          "abs": true
+        },
+        "fill": true
+      }
+    },
+    "streams": {
+      "type": "css",
+      "items": ".watch-page-video-container video source[src], video.edgecms-large-video-player source[src]",
+      "url": {
+        "attr": "src",
+        "abs": true,
+        "match": "\\.mp4"
+      },
+      "label": {
+        "attr": "label"
+      },
+      "labelDefault": "Trailer"
+    },
+    "streamOrder": "highestFirst",
+    "player": {
+      "preferStreamHost": "images\\.nubiles-porn\\.com",
+      "minMainSeconds": 60
+    },
+    "download": "bestUpTo720"
   }
 }
