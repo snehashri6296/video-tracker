@@ -14,9 +14,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import com.sneha.videotracker.core.Stream
-import com.sneha.videotracker.subs.SubsMode
-import com.sneha.videotracker.subs.SubsSettings
-import com.sneha.videotracker.subs.SubsSize
+import com.sneha.videotracker.data.PlayerSettings
 
 /** One choice in a picker. */
 data class Opt(val label: String, val selected: Boolean, val action: () -> Unit)
@@ -39,21 +37,19 @@ fun PlayerPanelContent(
     fit: FitMode, onFit: (FitMode) -> Unit, zoom: Float, onResetZoom: () -> Unit,
     rotationLocked: Boolean, onToggleRotationLock: () -> Unit,
     quality: List<Opt>, audio: List<Opt>,
-    ccOn: Boolean, onCc: (Boolean) -> Unit,
-    settings: SubsSettings, onSettings: ((SubsSettings) -> SubsSettings) -> Unit,
-    generatedLabel: String? = null, useGenerated: Boolean = true, onUseGenerated: (Boolean) -> Unit = {},
+    player: PlayerSettings, onPlayer: ((PlayerSettings) -> PlayerSettings) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
         Text("Player settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
         HorizontalDivider()
-        Section("Playback", "Speed ${fmtSpeed(speed)} · background audio ${if (settings.backgroundAudio) "on" else "off"}") {
+        Section("Playback", "Speed ${fmtSpeed(speed)} · background audio ${if (player.backgroundAudio) "on" else "off"}") {
             SubLabel("Speed")
             FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SPEEDS.forEach { s -> FilterChip(selected = s == speed, onClick = { onSpeed(s) }, label = { Text(fmtSpeed(s)) }) }
             }
-            SwitchRow("Resume where I left off", "Start each video from where you stopped it", settings.resume) { v -> onSettings { it.copy(resume = v) } }
-            SwitchRow("Background audio", "Keep playing with a media notification when you leave the app", settings.backgroundAudio) { v -> onSettings { it.copy(backgroundAudio = v) } }
-            SwitchRow("Picture-in-picture", "Small floating window when you go home", settings.pip) { v -> onSettings { it.copy(pip = v) } }
+            SwitchRow("Resume where I left off", "Start each video from where you stopped it", player.resume) { v -> onPlayer { it.copy(resume = v) } }
+            SwitchRow("Background audio", "Keep playing with a media notification when you leave the app", player.backgroundAudio) { v -> onPlayer { it.copy(backgroundAudio = v) } }
+            SwitchRow("Picture-in-picture", "Small floating window when you go home", player.pip) { v -> onPlayer { it.copy(pip = v) } }
         }
         Section("Picture", "${fit.label}${if (zoom > 1.01f) " · zoom ${(zoom * 100).toInt()}%" else ""}${if (rotationLocked) " · rotation locked" else ""}") {
             SubLabel("Fit")
@@ -74,26 +70,6 @@ fun PlayerPanelContent(
             SubLabel("Audio track")
             if (audio.size < 2) Text("This video has one audio track.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             else audio.forEach { o -> OptionRow(o.label, o.selected, o.action) }
-        }
-        Section("Subtitles", if (!ccOn) "Off" else if (generatedLabel != null && useGenerated) generatedLabel
-                else "${if (settings.translate) "English" else "Original language"} · ${if (settings.online) "online" else "on phone"}") {
-            SwitchRow("Subtitles", if (generatedLabel != null) "Generated subtitles are ready for this video" else "Live subtitles for any spoken language", ccOn) { onCc(it) }
-            if (generatedLabel != null) {
-                SubLabel("Track")
-                OptionRow(generatedLabel, useGenerated) { onUseGenerated(true) }
-                OptionRow("Live (recognise while playing)", !useGenerated) { onUseGenerated(false) }
-            }
-            SubLabel("Language")
-            OptionRow("English (translate)", settings.translate) { onSettings { it.copy(translate = true) } }
-            OptionRow("Original language", !settings.translate) { onSettings { it.copy(translate = false) } }
-            SubLabel("Size")
-            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SubsSize.entries.forEach { z -> FilterChip(selected = settings.size == z, onClick = { onSettings { it.copy(size = z) } }, label = { Text(z.label) }) }
-            }
-            SubLabel("Engine")
-            SubsMode.entries.forEach { m -> OptionRow(m.label, settings.mode == m) { onSettings { it.copy(mode = m) } } }
-            Text("Groq key and offline models: Settings > Subtitles.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
         Spacer(Modifier.height(16.dp))
     }

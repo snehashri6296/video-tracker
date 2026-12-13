@@ -109,64 +109,11 @@ data class VideoWithSource(
 @Entity(tableName = "positions")
 data class PositionEntity(@PrimaryKey val key: String, val positionMs: Long, val durationMs: Long, val updatedAt: Long)
 
-/** "Generate subs" queue: one row per video (key = the video page link). */
-@Entity(tableName = "subjobs")
-data class SubJobEntity(
-    @PrimaryKey val key: String,
-    val sourceId: Long,
-    val videoKey: String,
-    val title: String,
-    val thumbnail: String?,
-    /** QUEUED, RUNNING, READY, FAILED, CANCELLED */
-    val state: String,
-    /** "local:SMALL_Q5" or "groq" */
-    val engine: String,
-    val translate: Boolean,
-    val stage: String = "",
-    val chunksDone: Int = 0,
-    val chunksTotal: Int = 0,
-    val durationMs: Long = 0,
-    val language: String? = null,
-    val error: String? = null,
-    val etaMs: Long = 0,
-    val createdAt: Long,
-    val updatedAt: Long,
-)
-
-/** Generated subtitle lines, written chunk by chunk so a killed job resumes where it stopped. */
-@Entity(tableName = "subcues", indices = [Index("jobKey")])
-data class SubCueEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val jobKey: String,
-    val chunk: Int,
-    val startMs: Long,
-    val endMs: Long,
-    val text: String,
-)
-
 private const val VIDEO_SELECT = """SELECT v.*, s.name AS sourceName, s.networkId AS networkId, n.name AS networkName, s.studioFilter AS studioFilter
     FROM videos v JOIN sources s ON s.id = v.sourceId LEFT JOIN networks n ON n.id = s.networkId"""
 
 @Dao
 interface TrackerDao {
-    @Query("SELECT * FROM subjobs ORDER BY createdAt DESC")
-    fun observeSubJobs(): Flow<List<SubJobEntity>>
-    @Query("SELECT * FROM subjobs WHERE `key` = :key")
-    suspend fun subJob(key: String): SubJobEntity?
-    @Query("SELECT * FROM subjobs WHERE state IN ('RUNNING','QUEUED') ORDER BY CASE state WHEN 'RUNNING' THEN 0 ELSE 1 END, createdAt LIMIT 1")
-    suspend fun nextSubJob(): SubJobEntity?
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertSubJob(j: SubJobEntity)
-    @Query("DELETE FROM subjobs WHERE `key` = :key")
-    suspend fun deleteSubJob(key: String)
-    @Query("SELECT * FROM subcues WHERE jobKey = :key ORDER BY startMs")
-    suspend fun subCues(key: String): List<SubCueEntity>
-    @Insert
-    suspend fun insertSubCues(c: List<SubCueEntity>)
-    @Query("DELETE FROM subcues WHERE jobKey = :key")
-    suspend fun deleteSubCues(key: String)
-    @Query("DELETE FROM subcues WHERE jobKey = :key AND chunk >= :fromChunk")
-    suspend fun deleteSubCuesFrom(key: String, fromChunk: Int)
 
     @Query("SELECT * FROM positions WHERE `key` = :key")
     suspend fun position(key: String): PositionEntity?
@@ -319,7 +266,7 @@ interface TrackerDao {
     suspend fun deleteNetworkRow(id: Long)
 }
 
-@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class, DownloadEntity::class, PositionEntity::class, SubJobEntity::class, SubCueEntity::class], version = 7, exportSchema = false)
+@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class, DownloadEntity::class, PositionEntity::class], version = 8, exportSchema = false)
 abstract class TrackerDb : RoomDatabase() {
     abstract fun dao(): TrackerDao
 
@@ -380,7 +327,15 @@ abstract class TrackerDb : RoomDatabase() {
             }
         }
 
+        /** v7 -> v8: subtitles were removed (kept on the "subtitles" branch); drop their queue and cue tables. */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `subcues`")
+                db.execSQL("DROP TABLE IF EXISTS `subjobs`")
+            }
+        }
+
         fun create(context: Context) =
-            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
+            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
     }
 }

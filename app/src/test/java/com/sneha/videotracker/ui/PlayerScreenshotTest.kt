@@ -15,8 +15,8 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.sneha.videotracker.core.Stream
-import com.sneha.videotracker.subs.SubsPrefs
-import com.sneha.videotracker.subs.SubsSettings
+import com.sneha.videotracker.data.PlayerPrefs
+import com.sneha.videotracker.data.PlayerSettings
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,7 +37,7 @@ class PlayerScreenshotTest {
         speed = 1.5f, onSpeed = {}, fit = FitMode.FIT, onFit = {}, zoom = 1f, onResetZoom = {}, rotationLocked = false, onToggleRotationLock = {},
         quality = listOf(Opt("Auto", true) {}, Opt("1080p · 4200 kbps", false) {}, Opt("720p · 2400 kbps", false) {}, Opt("Stream: 720p", false) {}),
         audio = listOf(Opt("English · en", true) {}, Opt("Japanese · ja", false) {}),
-        ccOn = true, onCc = {}, settings = SubsSettings(enabled = true), onSettings = {},
+        player = PlayerSettings(), onPlayer = {},
     )
 
     private fun panel(name: String, open: Boolean) {
@@ -49,7 +49,7 @@ class PlayerScreenshotTest {
     @Config(sdk = [34], qualifiers = "w393dp-h2000dp-port-xxhdpi") @Test fun panelExpandedPortrait() = panel("player_panel_expanded_portrait", true)
 
     private fun player(name: String, fullscreen: Boolean, sheet: Boolean) {
-        SubsPrefs.update(androidx.test.core.app.ApplicationProvider.getApplicationContext()) { it.copy(enabled = true, backgroundAudio = false) }
+        PlayerPrefs.update(androidx.test.core.app.ApplicationProvider.getApplicationContext()) { it.copy(backgroundAudio = false) }
         val p = ExoPlayer.Builder(compose.activity).build()
         compose.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {

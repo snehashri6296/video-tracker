@@ -142,7 +142,6 @@ private fun Thumb(v: VideoWithSource, modifier: Modifier, onFavorite: () -> Unit
                     AppIcons.WatchLater, if (v.video.watchLater) "Remove from watch later" else "Watch later",
                     if (v.video.watchLater) Color(0xFF40C4FF) else Color.White, onWatchLater,
                 )
-                if (!v.video.isPicture) SubsOverlayButton(v.video.link, v.video.sourceId, v.video.videoKey, v.video.title, v.video.thumbnail)
             }
             if (buttonsInRow) Row(Modifier.align(Alignment.TopEnd).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) { buttons() }
             else Column(Modifier.align(Alignment.TopEnd).padding(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { buttons() }
@@ -192,7 +191,6 @@ private fun RowCard(v: VideoWithSource, compact: Boolean, size: CardSize, onClic
                 if (!compact) Text(whenText(v), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (compact) {
-                if (!v.video.isPicture) SubsIconButton(v.video.link, v.video.sourceId, v.video.videoKey, v.video.title, v.video.thumbnail)
                 IconButton(onClick = onWatchLater) {
                     Icon(AppIcons.WatchLater, "Watch later", tint = if (v.video.watchLater) Color(0xFF0288D1) else MaterialTheme.colorScheme.onSurfaceVariant)
                 }

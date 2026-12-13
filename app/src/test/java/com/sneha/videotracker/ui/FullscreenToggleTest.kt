@@ -10,7 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.media3.ui.PlayerView
 import com.sneha.videotracker.data.VideoEntity
 import com.sneha.videotracker.data.VideoWithSource
-import com.sneha.videotracker.subs.SubsPrefs
+import com.sneha.videotracker.data.PlayerPrefs
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 
 /**
  * v4.3 crash (Sneha's log, 00:13 IST): "Cannot insert LayoutNode … because it already has a parent", from movableContentOf
- * moving the player between the inline box and the fullscreen box. Toggles fullscreen 10 times, rotates, toggles CC and
+ * moving the player between the inline box and the fullscreen box. Toggles fullscreen 10 times, rotates and
  * opens the settings panel while toggling.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -43,7 +43,7 @@ class FullscreenToggleTest {
 
     @Test fun fullscreenTogglesDoNotCrash() {
         val app = compose.activity.application as com.sneha.videotracker.VideoTrackerApp
-        SubsPrefs.update(app) { it.copy(enabled = true, backgroundAudio = false) }
+        PlayerPrefs.update(app) { it.copy(backgroundAudio = false) }
         val vm = MainViewModel(app)
         val video = VideoEntity(sourceId = -1, videoKey = "t1", title = "Test clip", link = "https://example.com/v/1", thumbnail = null,
             publishedAt = null, firstSeenAt = 0, sortTime = 0, isNew = false, mediaType = "video", fileUrl = "https://example.com/v/1.mp4")
@@ -77,10 +77,8 @@ class FullscreenToggleTest {
         compose.activityRule.scenario.onActivity { it.resources.configuration.orientation }
         RuntimeEnvironmentRotate(android.content.res.Configuration.ORIENTATION_LANDSCAPE)
         RuntimeEnvironmentRotate(android.content.res.Configuration.ORIENTATION_PORTRAIT)
-        // CC and the settings panel while toggling
+        // The settings panel while toggling
         repeat(4) {
-            runCatching { compose.onAllNodesWithText("CC", substring = true, useUnmergedTree = true).onFirst().performClick() }
-            compose.waitForIdle()
             runCatching { compose.onAllNodesWithText("⚙", useUnmergedTree = true).onFirst().performClick() }
             compose.waitForIdle()
             // close the sheet if it is open (not the screen itself)

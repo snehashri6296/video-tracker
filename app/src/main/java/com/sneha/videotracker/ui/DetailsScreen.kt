@@ -81,7 +81,6 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     var rotationLocked by remember { mutableStateOf(false) }
     var fullscreenByButton by remember { mutableStateOf(false) }
     val inPip by PlaybackHub.inPip.collectAsStateWithLifecycle()
-    val subsOn by com.sneha.videotracker.subs.SubsPrefs.state.collectAsStateWithLifecycle()
     // Rotating to landscape while playing goes fullscreen; back to portrait leaves it (unless the button asked for it)
     val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
     LaunchedEffect(orientation, playing) {
@@ -150,7 +149,7 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
         if (!playing) return@LaunchedEffect
         var pos = p.currentPosition
         // Room can resume this coroutine on its own thread; the player may only be touched on the main thread
-        val resumeAt = if (pos <= 0L && resumeKey.isNotEmpty() && com.sneha.videotracker.subs.SubsPrefs.state.value.resume)
+        val resumeAt = if (pos <= 0L && resumeKey.isNotEmpty() && com.sneha.videotracker.data.PlayerPrefs.state.value.resume)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { vm.loadPosition(resumeKey) } else null
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
         resumeAt?.let { (saved, dur) ->
@@ -243,7 +242,6 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     CopyErrorButton(it + "\nPage: " + (d?.pageUrl ?: "") + "\nStreams:\n" + streams.joinToString("\n") { s -> s.label + " " + s.url }, "player")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { findRequest()?.let { playInBrowser.launch(it) } }) { Text("Play in browser") }
-                        if (subsOn.enabled) Text("Subtitles work in the app player only", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         OutlinedButton(onClick = { sendToYtdlnis(context, streams.getOrNull(streamIndex)?.url ?: d?.pageUrl ?: v?.video?.link ?: return@OutlinedButton) }) { Text("Send to YTDLnis") }
                         OutlinedButton(onClick = {
                             val extra = it + "\nStreams: " + streams.joinToString("; ") { s -> s.label + " " + com.sneha.videotracker.core.StreamDebug.short(s.url) }
@@ -269,7 +267,6 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = v.video.watchLater, onClick = { vm.toggleWatchLater(v.video) },
                             leadingIcon = { Icon(AppIcons.WatchLater, null, Modifier.size(18.dp)) }, label = { Text(if (v.video.watchLater) "In watch later" else "Watch later") })
-                        SubsDetailsChip(v.video.link, v.video.sourceId, v.video.videoKey, v.video.title, v.video.thumbnail)
                         FilterChip(selected = v.video.isWatched, onClick = { vm.setWatched(v.video, !v.video.isWatched) },
                             leadingIcon = { Icon(Icons.Filled.CheckCircle, null, Modifier.size(18.dp)) }, label = { Text(if (v.video.isWatched) "Watched" else "Mark watched") })
                     }
@@ -317,7 +314,7 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
         } ?: Modifier.size(0.dp)
         Box(m) {
             VideoPlayer(p, streams.getOrNull(streamIndex), sniffedStream?.referer ?: d?.pageUrl ?: v?.video?.link, full, toggleFs,
-                rotationLocked, { rotationLocked = !rotationLocked }, streams, streamIndex, { streamIndex = it; playing = true }, inPip, generatedKey = v?.video?.link)
+                rotationLocked, { rotationLocked = !rotationLocked }, streams, streamIndex, { streamIndex = it; playing = true }, inPip)
         }
     }
     }
@@ -423,7 +420,7 @@ fun buildPlayer(context: Context, pageUrl: String? = null, stream: Stream? = nul
         .build().also { dataFactories[it] = dataFactory }
 }
 
-/** Headers (and User-Agent) the player sends for this page's streams; also used to pull audio for subtitles. */
+/** Headers (and User-Agent) the player sends for this page's streams. */
 internal fun playerRequestHeaders(pageUrl: String?, stream: Stream?): Pair<Map<String, String>, String> {
     val plugin = com.sneha.videotracker.core.plugin.Plugins.forUrl(pageUrl)
     val session = com.sneha.videotracker.core.BrowserSession.playbackHeaders(pageUrl)

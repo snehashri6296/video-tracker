@@ -30,7 +30,7 @@ import com.sneha.videotracker.data.WatchedMode
 import androidx.compose.ui.focus.focusRequester
 import kotlinx.coroutines.launch
 
-private enum class Page { FEED, SOURCES, NETWORKS, DOWNLOADS, PLUGINS, STORE, SETTINGS, SUBTITLES }
+private enum class Page { FEED, SOURCES, NETWORKS, DOWNLOADS, PLUGINS, STORE, SETTINGS }
 
 @Composable
 fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: () -> Unit) {
@@ -58,46 +58,36 @@ fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: 
     RecommendedPluginsDialog(vm)
     val openAdd = { addPrefill = ""; showAdd = true }
 
-    SubsHost(vm, onOpenTab = { vm.closeVideo(); page = Page.SUBTITLES }) {
-        when {
-            openKey != null -> DetailsScreen(vm, onBack = vm::closeVideo)
-            viewer != null -> {
-                val v = viewer!!
-                val groups by vm.groups.collectAsStateWithLifecycle()
-                val canMore by vm.canLoadMore.collectAsStateWithLifecycle()
-                val ss = siteSearch
-                if (v.fromSearch && ss != null) ImageViewerScreen(vm, v, ss.items, ss.next != null, onLoadMore = vm::siteSearchMore, onBack = vm::closeViewer)
-                else ImageViewerScreen(vm, v, groups.flatMap { it.videos }.distinctBy { "${it.video.sourceId}|${it.video.videoKey}" }, canMore,
-                    onLoadMore = { vm.loadMore(quiet = true) }, onBack = vm::closeViewer)
-            }
-            siteSearch != null -> SiteSearchScreen(vm, siteSearch!!, snackbar)
-            page == Page.SOURCES -> { BackHandler { page = Page.FEED }; SourcesScreen(vm, onBack = { page = Page.FEED }, onAdd = openAdd, snackbar) }
-            page == Page.NETWORKS -> { BackHandler { page = Page.FEED }; NetworksScreen(vm, onBack = { page = Page.FEED }) }
-            page == Page.SUBTITLES -> { BackHandler { page = Page.FEED }
-                val jobs by vm.subJobs.collectAsStateWithLifecycle()
-                var pickModel by remember { mutableStateOf(false) }
-                val scopeS = rememberCoroutineScope()
-                SubtitlesScreen(jobs.values.toList(), onBack = { page = Page.FEED }, onOpen = { vm.openSubJob(it) }, onRetry = { vm.subsRetry(it.key) },
-                    onCancel = { vm.subsCancel(it.key) }, onRemove = { vm.subsRemove(it.key) }, onModels = { pickModel = true })
-                if (pickModel) QueueModelDialog({ pickModel = false }) { m -> scopeS.launch { snackbar.showSnackbar(m) } }
-            }
-            page == Page.DOWNLOADS -> { BackHandler { page = Page.FEED }; DownloadsScreen(vm, onMenu = { page = Page.FEED }) }
-            page == Page.PLUGINS -> { BackHandler { page = Page.FEED }; PluginsScreen(vm, onBack = { page = Page.FEED }, onStore = { page = Page.STORE }, snackbar) }
-            page == Page.STORE -> { BackHandler { page = Page.PLUGINS }; StoreScreen(vm, onBack = { page = Page.PLUGINS }, snackbar) }
-            page == Page.SETTINGS -> { BackHandler { page = Page.FEED }
-                SettingsScreen(vm, onBack = { page = Page.FEED }, onSources = { page = Page.SOURCES }, onNetworks = { page = Page.NETWORKS },
-                    onPlugins = { page = Page.PLUGINS }, onStore = { page = Page.STORE }, snackbar = snackbar) }
-            else -> MainShell(vm, snackbar, onAdd = openAdd, onSources = { page = Page.SOURCES }, onNetworks = { page = Page.NETWORKS },
-                onDownloads = { page = Page.DOWNLOADS }, onSubtitles = { page = Page.SUBTITLES }, onPlugins = { page = Page.PLUGINS }, onStore = { page = Page.STORE },
-                onSettings = { page = Page.SETTINGS })
+    when {
+        openKey != null -> DetailsScreen(vm, onBack = vm::closeVideo)
+        viewer != null -> {
+            val v = viewer!!
+            val groups by vm.groups.collectAsStateWithLifecycle()
+            val canMore by vm.canLoadMore.collectAsStateWithLifecycle()
+            val ss = siteSearch
+            if (v.fromSearch && ss != null) ImageViewerScreen(vm, v, ss.items, ss.next != null, onLoadMore = vm::siteSearchMore, onBack = vm::closeViewer)
+            else ImageViewerScreen(vm, v, groups.flatMap { it.videos }.distinctBy { "${it.video.sourceId}|${it.video.videoKey}" }, canMore,
+                onLoadMore = { vm.loadMore(quiet = true) }, onBack = vm::closeViewer)
         }
+        siteSearch != null -> SiteSearchScreen(vm, siteSearch!!, snackbar)
+        page == Page.SOURCES -> { BackHandler { page = Page.FEED }; SourcesScreen(vm, onBack = { page = Page.FEED }, onAdd = openAdd, snackbar) }
+        page == Page.NETWORKS -> { BackHandler { page = Page.FEED }; NetworksScreen(vm, onBack = { page = Page.FEED }) }
+        page == Page.DOWNLOADS -> { BackHandler { page = Page.FEED }; DownloadsScreen(vm, onMenu = { page = Page.FEED }) }
+        page == Page.PLUGINS -> { BackHandler { page = Page.FEED }; PluginsScreen(vm, onBack = { page = Page.FEED }, onStore = { page = Page.STORE }, snackbar) }
+        page == Page.STORE -> { BackHandler { page = Page.PLUGINS }; StoreScreen(vm, onBack = { page = Page.PLUGINS }, snackbar) }
+        page == Page.SETTINGS -> { BackHandler { page = Page.FEED }
+            SettingsScreen(vm, onBack = { page = Page.FEED }, onSources = { page = Page.SOURCES }, onNetworks = { page = Page.NETWORKS },
+                onPlugins = { page = Page.PLUGINS }, onStore = { page = Page.STORE }, snackbar = snackbar) }
+        else -> MainShell(vm, snackbar, onAdd = openAdd, onSources = { page = Page.SOURCES }, onNetworks = { page = Page.NETWORKS },
+            onDownloads = { page = Page.DOWNLOADS }, onPlugins = { page = Page.PLUGINS }, onStore = { page = Page.STORE },
+            onSettings = { page = Page.SETTINGS })
     }
     if (showAdd) AddSourceDialog(vm, addPrefill, onDismiss = { showAdd = false; vm.addError.value = null })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () -> Unit, onSources: () -> Unit, onNetworks: () -> Unit, onDownloads: () -> Unit, onSubtitles: () -> Unit = {},
+private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () -> Unit, onSources: () -> Unit, onNetworks: () -> Unit, onDownloads: () -> Unit,
                       onPlugins: () -> Unit, onStore: () -> Unit, onSettings: () -> Unit) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -130,11 +120,6 @@ private fun MainShell(vm: MainViewModel, snackbar: SnackbarHostState, onAdd: () 
                     NavigationDrawerItem(icon = { Icon(AppIcons.WatchLater, null) }, label = { Text("Watch later") },
                         badge = { if (watchLaterCount > 0) Text("$watchLaterCount") },
                         selected = section == Section.WatchLater, onClick = { pick(Section.WatchLater) })
-                    val subJobs by vm.subJobs.collectAsStateWithLifecycle()
-                    NavigationDrawerItem(icon = { Icon(AppIcons.Subtitles, null) }, label = { Text("Subtitles") },
-                        badge = { val active = subJobs.values.count { it.state == "RUNNING" || it.state == "QUEUED" }; val ready = subJobs.values.count { it.state == "READY" }
-                            if (active + ready > 0) Text(if (active > 0) "$active ⟳ · $ready" else "$ready") },
-                        selected = false, onClick = { scope.launch { drawer.close() }; onSubtitles() })
                     NavigationDrawerItem(icon = { Icon(AppIcons.Download, null) }, label = { Text("Downloads") },
                         badge = { if (downloads.isNotEmpty()) Text("${downloads.size}") },
                         selected = false, onClick = { scope.launch { drawer.close() }; onDownloads() })

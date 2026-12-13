@@ -20,7 +20,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        com.sneha.videotracker.subs.SubsPrefs.init(applicationContext)
+        com.sneha.videotracker.data.PlayerPrefs.init(applicationContext)
         enableEdgeToEdge()
         if (savedInstanceState == null) handleShare(intent)
         setContent {
@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         val p = com.sneha.videotracker.ui.PlaybackHub.player
-        if (p != null && p.isPlaying && com.sneha.videotracker.subs.SubsPrefs.state.value.pip) com.sneha.videotracker.ui.enterPip(this)
+        if (p != null && p.isPlaying && com.sneha.videotracker.data.PlayerPrefs.state.value.pip) com.sneha.videotracker.ui.enterPip(this)
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {

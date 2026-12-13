@@ -186,19 +186,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val watchLaterCount = repo.videos.map { l -> l.count { it.video.watchLater } }.state(0)
 
-    // ---- Generate subs queue ----
-    val subJobs: StateFlow<Map<String, com.sneha.videotracker.data.SubJobEntity>> =
-        com.sneha.videotracker.subs.SubsQueue.dao(app).observeSubJobs().map { l -> l.associateBy { it.key } }.state(emptyMap())
-    fun subsRetry(key: String) = viewModelScope.launch { com.sneha.videotracker.subs.SubsQueue.retry(getApplication(), key) }
-    fun subsCancel(key: String) = viewModelScope.launch { com.sneha.videotracker.subs.SubsQueue.cancel(getApplication(), key) }
-    fun subsRemove(key: String) = viewModelScope.launch { com.sneha.videotracker.subs.SubsQueue.remove(getApplication(), key) }
-    /** Opens a video from the Subtitles tab (its library row when it still exists). */
-    fun openSubJob(j: com.sneha.videotracker.data.SubJobEntity) = viewModelScope.launch {
-        val v = repo.videos.first().firstOrNull { it.video.link == j.key }
-            ?: VideoWithSource(VideoEntity(sourceId = j.sourceId, videoKey = j.videoKey, title = j.title, link = j.key, thumbnail = j.thumbnail, publishedAt = null, firstSeenAt = j.createdAt, sortTime = j.createdAt, isNew = false), "", null, null)
-        open(v)
-    }
-
     /** Sources an end-of-feed "Load more" would page through right now. */
     private val loadMoreScope = combine(sources, section, selectedSource, networkTab) { list, s, sel, tab ->
         when {
@@ -784,7 +771,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val offerRecommended = MutableStateFlow(!pm.firstRunOffered && pm.installed.isEmpty())
 
     init {
-        viewModelScope.launch { runCatching { com.sneha.videotracker.subs.SubsQueue.resumeIfNeeded(getApplication()) } }
         // Keep the plugin catalog fresh so sources can say which plugin they need (nothing is installed by this)
         viewModelScope.launch(Dispatchers.IO) { runCatching { indexOffers.value = pm.fetchIndexes().first } }
     }

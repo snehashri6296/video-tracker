@@ -9,7 +9,7 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.sneha.videotracker.data.VideoEntity
 import com.sneha.videotracker.data.VideoWithSource
-import com.sneha.videotracker.subs.SubsPrefs
+import com.sneha.videotracker.data.PlayerPrefs
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -33,7 +33,7 @@ class DetailsScreenshotTest {
 
     private fun shoot(prefix: String) {
         val app = compose.activity.application as com.sneha.videotracker.VideoTrackerApp
-        SubsPrefs.update(app) { it.copy(enabled = true, backgroundAudio = false) }
+        PlayerPrefs.update(app) { it.copy(backgroundAudio = false) }
         val vm = MainViewModel(app)
         val video = VideoEntity(sourceId = -1, videoKey = "s1", title = "Test clip", link = "https://example.com/v/2", thumbnail = null,
             publishedAt = null, firstSeenAt = 0, sortTime = 0, isNew = false, mediaType = "video", fileUrl = "https://example.com/v/2.mp4")

@@ -13,14 +13,9 @@ android {
         applicationId = "com.sneha.videotracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "4.4"
-        // Offline subtitles: whisper.cpp is built for 64-bit ARM phones only
-        ndk { abiFilters += "arm64-v8a" }
-        externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static"); cppFlags += "-O3" } }
+        versionCode = 26
+        versionName = "4.5"
     }
-    ndkVersion = "27.2.12479018"
-    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     buildTypes {
         release { isMinifyEnabled = false }
     }
@@ -77,13 +72,11 @@ dependencies {
     implementation(libs.media3.session)
     implementation(libs.media3.okhttp)
     implementation(libs.datastore.preferences)
-    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
-    testImplementation("androidx.work:work-testing:2.9.1")
     // Screenshot tests (Robolectric native graphics + Roborazzi), written to app/screenshots
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.33.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.33.0")

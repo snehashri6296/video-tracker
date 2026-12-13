@@ -11,8 +11,7 @@ import java.util.Locale
 
 /**
  * Crash log shown in Settings > About and crash log: uncaught JVM exceptions (written before the app dies), native
- * crashes and ANRs read from Android's exit records on the next start (Android 11+), and the native breadcrumb
- * (what the speech engine was doing when the process died). Kept to the newest ~200 KB.
+ * crashes and ANRs read from Android's exit records on the next start (Android 11+). Kept to the newest ~200 KB.
  */
 object CrashLog {
     private var file: File? = null
@@ -44,10 +43,7 @@ object CrashLog {
     }
 
     private fun readExitReasons(c: Context) {
-        val crumb = File(c.filesDir, "native-breadcrumb.txt")
-        val crumbText = crumb.takeIf { it.exists() }?.readText()
-        crumb.delete()
-        if (Build.VERSION.SDK_INT < 30) { crumbText?.let { append("Previous run ended during a native call", it) }; return }
+        if (Build.VERSION.SDK_INT < 30) return
         val prefs = c.getSharedPreferences("crashlog", 0)
         val seen = prefs.getLong("seen", 0L)
         val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -68,12 +64,10 @@ object CrashLog {
                 appendLine("When: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date(e.timestamp))}")
                 e.description?.let { appendLine("Description: $it") }
                 appendLine("Memory: pss ${e.pss / 1024} MB, rss ${e.rss / 1024} MB")
-                if (crumbText != null) appendLine("Speech engine was running: $crumbText")
                 traceText?.let { appendLine("Trace:"); appendLine(it) }
             }
             append("Previous run ended: ${reasonName(e.reason)}", body)
         }
-        if (exits.isEmpty() && crumbText != null) append("Previous run ended during a native call", crumbText)
         prefs.edit().putLong("seen", newest).apply()
     }
 
