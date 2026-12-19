@@ -78,7 +78,15 @@ data class VideoEntity(
     val performers: String? = null,
     val tags: String? = null,
     val studio: String? = null,
-)
+    /** v5: image-board posts. "image" | "gif" | "video", null = ordinary video page. */
+    val mediaType: String? = null,
+    val mediaUrl: String? = null,
+    val fileUrl: String? = null,
+    val info: String? = null,
+    val aspect: Float? = null,
+) {
+    val isPicture: Boolean get() = mediaType == "image" || mediaType == "gif"
+}
 
 data class KeyStudio(val videoKey: String, val studio: String)
 
@@ -97,11 +105,25 @@ data class VideoWithSource(
     val passesStudioFilter: Boolean get() = studioMatches(video.studio, studioTerms(studioFilter))
 }
 
+/** Where playback stopped, per video (page URL or stream URL), so it resumes there next time. */
+@Entity(tableName = "positions")
+data class PositionEntity(@PrimaryKey val key: String, val positionMs: Long, val durationMs: Long, val updatedAt: Long)
+
 private const val VIDEO_SELECT = """SELECT v.*, s.name AS sourceName, s.networkId AS networkId, n.name AS networkName, s.studioFilter AS studioFilter
     FROM videos v JOIN sources s ON s.id = v.sourceId LEFT JOIN networks n ON n.id = s.networkId"""
 
 @Dao
 interface TrackerDao {
+
+    @Query("SELECT * FROM positions WHERE `key` = :key")
+    suspend fun position(key: String): PositionEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun savePosition(p: PositionEntity)
+    @Query("DELETE FROM positions WHERE `key` = :key")
+    suspend fun clearPosition(key: String)
+    @Query("DELETE FROM positions WHERE `key` NOT IN (SELECT `key` FROM positions ORDER BY updatedAt DESC LIMIT :keep)")
+    suspend fun trimPositions(keep: Int = 2000)
+
     @Query("SELECT * FROM sources ORDER BY name COLLATE NOCASE")
     fun observeSources(): Flow<List<SourceEntity>>
 
@@ -244,7 +266,7 @@ interface TrackerDao {
     suspend fun deleteNetworkRow(id: Long)
 }
 
-@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class, DownloadEntity::class], version = 4, exportSchema = false)
+@Database(entities = [SourceEntity::class, VideoEntity::class, NetworkEntity::class, DownloadEntity::class, PositionEntity::class], version = 8, exportSchema = false)
 abstract class TrackerDb : RoomDatabase() {
     abstract fun dao(): TrackerDao
 
@@ -278,7 +300,42 @@ abstract class TrackerDb : RoomDatabase() {
             }
         }
 
+        /** v4 -> v5: image-board posts (media type, picture / original file URLs, info line, aspect ratio). */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `mediaType` TEXT")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `mediaUrl` TEXT")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `fileUrl` TEXT")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `info` TEXT")
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `aspect` REAL")
+            }
+        }
+
+        /** v5 -> v6: resume position per video. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `positions` (`key` TEXT NOT NULL, `positionMs` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`key`))")
+            }
+        }
+
+        /** v6 -> v7: subtitle generation queue and its cues. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `subjobs` (`key` TEXT NOT NULL, `sourceId` INTEGER NOT NULL, `videoKey` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnail` TEXT, `state` TEXT NOT NULL, `engine` TEXT NOT NULL, `translate` INTEGER NOT NULL, `stage` TEXT NOT NULL, `chunksDone` INTEGER NOT NULL, `chunksTotal` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `language` TEXT, `error` TEXT, `etaMs` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`key`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `subcues` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `jobKey` TEXT NOT NULL, `chunk` INTEGER NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `text` TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_subcues_jobKey` ON `subcues` (`jobKey`)")
+            }
+        }
+
+        /** v7 -> v8: subtitles were removed (kept on the "subtitles" branch); drop their queue and cue tables. */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `subcues`")
+                db.execSQL("DROP TABLE IF EXISTS `subjobs`")
+            }
+        }
+
         fun create(context: Context) =
-            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+            Room.databaseBuilder(context, TrackerDb::class.java, "tracker.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
     }
 }

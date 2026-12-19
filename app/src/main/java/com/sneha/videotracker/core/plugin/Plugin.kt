@@ -25,6 +25,23 @@ class SitePlugin private constructor(val json: JSONObject) {
     val sourceName: Any? = json.opt("sourceName")
     val urls: JSONObject = json.optJSONObject("urls") ?: JSONObject()
 
+    /** "video" (default) or "image": an image site shows a thumbnail-only grid and opens posts in the image viewer. */
+    val mediaType: String = json.optString("mediaType", "video").ifBlank { "video" }
+    val isImageSite: Boolean get() = mediaType == "image"
+    /** Generic site search: {"url": template with {query}, "mode": "tags"|"text", "autocomplete": {...}}. */
+    val search: JSONObject? = json.optJSONObject("search")?.takeIf { it.optString("url").contains("{query}") }
+    /** Values the user fills in under Plugins > Settings (e.g. an API key): [{"key","label","help","secret"}]. */
+    val settings: List<PluginSetting> = json.optJSONArray("settings")?.let { a ->
+        (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull { o ->
+            val k = o.optString("key").ifBlank { null } ?: return@mapNotNull null
+            PluginSetting(k, o.optString("label", k), o.optString("help").ifBlank { null }, o.optBoolean("secret", false))
+        }
+    } ?: emptyList()
+    /** Image-board (booru) engine settings. */
+    val booru: JSONObject? = json.optJSONObject("booru")
+    /** Tag searches on image boards are always run through the hardcoded safety filter. */
+    val tagSearch: Boolean get() = search?.optString("mode") == "tags" || engine == "booru"
+
     fun matchesHost(host: String): Boolean = hostPatterns.any { it.containsMatchIn(host.lowercase()) }
 
     // ---- request settings ----
@@ -67,7 +84,7 @@ class SitePlugin private constructor(val json: JSONObject) {
 
     companion object {
         const val SCHEMA = 1
-        val ENGINES = setOf("html", "jsonEmbedded", "htmlScanner", "gamma", "rss", "youtube")
+        val ENGINES = setOf("html", "jsonEmbedded", "htmlScanner", "gamma", "rss", "youtube", "booru")
         private val idRx = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
 
         /** Parses and validates a plugin file. Throws [PluginException] with a readable reason. */
@@ -87,6 +104,17 @@ class SitePlugin private constructor(val json: JSONObject) {
             if (engine !in ENGINES) throw PluginException("Plugin \"$id\": unknown engine \"$engine\"")
             if (engine in setOf("html", "jsonEmbedded") && o.optJSONObject("list")?.opt("items") == null)
                 throw PluginException("Plugin \"$id\": list.items is required for the $engine engine")
+            if (engine == "booru") {
+                val b = o.optJSONObject("booru") ?: throw PluginException("Plugin \"$id\": the booru engine needs a \"booru\" block")
+                if (b.optJSONObject("api") == null && b.optJSONObject("html") == null) throw PluginException("Plugin \"$id\": booru needs \"api\" and/or \"html\"")
+            }
+            o.optString("mediaType").takeIf { it.isNotBlank() }?.let { m ->
+                if (m !in setOf("video", "image")) throw PluginException("Plugin \"$id\": mediaType must be \"video\" or \"image\" (got \"$m\")")
+            }
+            o.optJSONObject("search")?.let { sb ->
+                if (!sb.optString("url").contains("{query}")) throw PluginException("Plugin \"$id\": search.url must contain {query}")
+                sb.optJSONObject("autocomplete")?.let { ac -> if (!ac.optString("url").contains("{term}")) throw PluginException("Plugin \"$id\": search.autocomplete.url must contain {term}") }
+            }
             o.optJSONObject("request")?.opt("network")?.let { n ->
                 if (n !is JSONObject) throw PluginException("Plugin \"$id\": request.network must be an object")
                 if (n.has("secureDns") && n.opt("secureDns") !is Boolean) throw PluginException("Plugin \"$id\": request.network.secureDns must be true or false")
@@ -129,6 +157,8 @@ class SitePlugin private constructor(val json: JSONObject) {
 
 class PluginException(message: String) : Exception(message)
 
+data class PluginSetting(val key: String, val label: String, val help: String?, val secret: Boolean)
+
 internal fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).mapNotNull { optString(it).ifBlank { null } }
 internal fun JSONObject?.toStringMap(): Map<String, String> = if (this == null) emptyMap() else keys().asSequence().associateWith { optString(it) }
 
@@ -137,6 +167,11 @@ object Plugins {
     @Volatile private var active: List<SitePlugin> = emptyList()
 
     fun set(list: List<SitePlugin>) { active = list }
+
+    /** User-entered plugin settings (Plugins > Settings), pluginId -> key -> value. */
+    @Volatile private var settings: Map<String, Map<String, String>> = emptyMap()
+    fun setSettings(m: Map<String, Map<String, String>>) { settings = m }
+    fun setting(pluginId: String, key: String): String? = settings[pluginId]?.get(key)?.trim()?.ifBlank { null }
     fun all(): List<SitePlugin> = active
 
     /** Plugins known from the plugin index / store (installed or not): id, name and host patterns. */

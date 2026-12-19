@@ -6,6 +6,8 @@ import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
 import com.sneha.videotracker.core.plugin.AlgoliaEngine
+import com.sneha.videotracker.core.plugin.BooruEngine
+import com.sneha.videotracker.core.plugin.SiteSearch
 import com.sneha.videotracker.core.plugin.PluginEngine
 import com.sneha.videotracker.core.plugin.Plugins
 import com.sneha.videotracker.core.plugin.SitePlugin
@@ -25,60 +27,85 @@ class SourceFetcher(
         val plugin = Plugins.forUrl(url)
         // Some sites answer 429 to a browser User-Agent sent from a non-browser client, while YouTube pages need a
         // browser one. A plugin can say which to try first; the other one is the fallback.
-        val agents = when {
+        val base = when {
             YouTube.isYouTubeHost(url) || plugin?.userAgent == "browser" -> listOf(BROWSER_UA, APP_UA)
             plugin?.userAgent == "appOnly" -> listOf(APP_UA)
             else -> listOf(APP_UA, BROWSER_UA)
-        }.let { list -> BrowserSession.userAgentFor(url)?.let { listOf(it) } ?: list } // cookies from the browser belong to its agent
+        }
+        val agents = agentPlan(base, BrowserSession.userAgentFor(url), plugin?.userAgent)
         val retryCodes = plugin?.retryOn ?: RETRY_CODES
         var lastCode = 0
-        for ((i, ua) in agents.withIndex()) {
-            if (i > 0) Thread.sleep(plugin?.backoffMs ?: 700)
-            val b = Request.Builder().url(url)
-                .header("User-Agent", ua)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/rss+xml,*/*;q=0.8")
-                .header("Accept-Language", "en-US,en;q=0.9")
-                // Skip the EU cookie-consent interstitial on YouTube pages; plugins can add their own cookies
-                .header("Cookie", "CONSENT=YES+1; SOCS=CAI" + (plugin?.cookies?.let { "; $it" } ?: "") + (BrowserSession.mergeCookies(BrowserSession.cookieHeader(url), BrowserSession.webViewCookies(url))?.let { "; $it" } ?: ""))
-            if (referer != null) b.header("Referer", referer)
-            plugin?.headers?.forEach { (k, v) -> b.header(k, v) }
-            val req = b.build()
-            // A reset/refused connection is retried with the next User-Agent (some filters only reset non-browser clients)
-            (executeWithRetry(req, url, ua, plugin, isLast = i == agents.lastIndex) ?: continue).use { resp ->
-                if (resp.isSuccessful) {
-                    val finalUrl = resp.request.url.toString()
-                    val ct = resp.header("Content-Type")
-                    // An embed URL that is already a media file: keep the URL, don't download the file
-                    if (DetailsExtractor.isMediaUrl(finalUrl, ct) && ct?.contains("html") != true && !ct.orEmpty().startsWith("text/") && !ct.orEmpty().contains("json") && !ct.orEmpty().contains("xml")) {
-                        return Page(finalUrl, "", ct)
+        var lastBody = ""
+        return HostGate.run(hostOf(url)) {
+            for ((i, attempt) in agents.withIndex()) {
+                val (ua, withSession) = attempt
+                if (i > 0) Thread.sleep(plugin?.backoffMs ?: 700)
+                var tries429 = 0
+                while (true) {
+                    val b = Request.Builder().url(url)
+                        .header("User-Agent", ua)
+                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/rss+xml,*/*;q=0.8")
+                        .header("Accept-Language", "en-US,en;q=0.9")
+                    // Skip the EU cookie-consent interstitial on YouTube pages; plugins can add their own cookies.
+                    // The browser's cookies only go with the browser's own User-Agent (they belong to it).
+                    val sessionCookies = if (withSession) BrowserSession.mergeCookies(BrowserSession.cookieHeader(url), BrowserSession.webViewCookies(url)) else null
+                    b.header("Cookie", "CONSENT=YES+1; SOCS=CAI" + (plugin?.cookies?.let { "; $it" } ?: "") + (sessionCookies?.let { "; $it" } ?: ""))
+                    if (referer != null) b.header("Referer", referer)
+                    plugin?.headers?.forEach { (k, v) -> b.header(k, v) }
+                    val req = b.build()
+                    val c = if (withSession) client else noSessionClient
+                    // A reset/refused connection is retried with the next User-Agent (some filters only reset non-browser clients)
+                    val resp = executeWithRetry(c, req, url, ua, plugin, isLast = i == agents.lastIndex) ?: break
+                    resp.use { resp ->
+                        if (resp.isSuccessful) {
+                            val finalUrl = resp.request.url.toString()
+                            val ct = resp.header("Content-Type")
+                            // An embed URL that is already a media file: keep the URL, don't download the file
+                            if (DetailsExtractor.isMediaUrl(finalUrl, ct) && ct?.contains("html") != true && !ct.orEmpty().startsWith("text/") && !ct.orEmpty().contains("json") && !ct.orEmpty().contains("xml")) {
+                                return@run Page(finalUrl, "", ct)
+                            }
+                            val body = resp.body?.string() ?: throw SourceException("Empty response from ${hostOf(url)}")
+                            if (BrowserSession.looksLikeChallenge(body)) throw BrowserNeeded(
+                                "${hostOf(url)} is asking you to prove you're a person. Open it in the browser.",
+                                "Challenge page\nRequested: $url\nLanded on: $finalUrl\nHTTP ${resp.code}, ${body.length} chars\nPage title: ${pageTitle(body)}\nUser-Agent: $ua")
+                            (blockPageReason(body, url, finalUrl) ?: pluginBlockReason(plugin, body))?.let { reason ->
+                                throw SourceException(reason, "$reason\nRequested: $url\nLanded on: $finalUrl\nHTTP ${resp.code}, ${body.length} chars\nPage title: ${pageTitle(body)}\nUser-Agent: $ua\nPlugin: ${plugin ?: "none"}")
+                            }
+                            return@run Page(finalUrl, body, resp.header("Content-Type"))
+                        }
+                        lastCode = resp.code
+                        lastBody = runCatching { resp.peekBody(64_000).string() }.getOrDefault("")
+                        // Rate limited: wait as long as the site asks (capped) and try the same agent once more
+                        if (resp.code == 429 && tries429 == 0) {
+                            val wait = retryAfterMs(resp.header("Retry-After"))
+                            if (wait != null) { tries429++; Thread.sleep(wait); return@use }
+                        }
+                        val needsBrowser = needsBrowser(resp.code, lastBody)
+                        plugin?.statusMessages?.get(resp.code.toString())?.let { msg ->
+                            val d = "$msg\nHTTP ${resp.code} ${resp.message}\nRequested: $url\nUser-Agent: $ua\nPlugin: $plugin"
+                            if (needsBrowser) throw BrowserNeeded(msg, d)
+                            if (resp.code != 429) throw SourceException(msg, d)
+                        }
+                        if (resp.code !in retryCodes) {
+                            val short = "HTTP ${resp.code} ${resp.message} from ${hostOf(url)}"
+                            val d = "HTTP ${resp.code} ${resp.message}\nRequested: $url\nLanded on: ${resp.request.url}\nUser-Agent: $ua\nServer: ${resp.header("Server")}\nPlugin: ${plugin ?: "none"}"
+                            throw if (needsBrowser) BrowserNeeded(short, d) else SourceException(short, d)
+                        }
+                        tries429 = -1
                     }
-                    val body = resp.body?.string() ?: throw SourceException("Empty response from ${hostOf(url)}")
-                    if (BrowserSession.looksLikeChallenge(body)) throw BrowserNeeded(
-                        "${hostOf(url)} is asking you to prove you're a person. Open it in the browser.",
-                        "Challenge page\nRequested: $url\nLanded on: $finalUrl\nHTTP ${resp.code}, ${body.length} chars\nPage title: ${pageTitle(body)}\nUser-Agent: $ua")
-                    (blockPageReason(body, url, finalUrl) ?: pluginBlockReason(plugin, body))?.let { reason ->
-                        throw SourceException(reason, "$reason\nRequested: $url\nLanded on: $finalUrl\nHTTP ${resp.code}, ${body.length} chars\nPage title: ${pageTitle(body)}\nUser-Agent: $ua\nPlugin: ${plugin ?: "none"}")
-                    }
-                    return Page(finalUrl, body, resp.header("Content-Type"))
-                }
-                lastCode = resp.code
-                plugin?.statusMessages?.get(resp.code.toString())?.let { msg ->
-                    val d = "$msg\nHTTP ${resp.code} ${resp.message}\nRequested: $url\nUser-Agent: $ua\nPlugin: $plugin"
-                    if (resp.code in BROWSER_CODES) throw BrowserNeeded(msg, d)
-                    throw SourceException(msg, "$msg\nHTTP ${resp.code} ${resp.message}\nRequested: $url\nUser-Agent: $ua\nPlugin: $plugin")
-                }
-                if (resp.code !in retryCodes) {
-                    val short = "HTTP ${resp.code} ${resp.message} from ${hostOf(url)}"
-                    val d = "HTTP ${resp.code} ${resp.message}\nRequested: $url\nLanded on: ${resp.request.url}\nUser-Agent: $ua\nServer: ${resp.header("Server")}\nPlugin: ${plugin ?: "none"}"
-                    throw if (resp.code in BROWSER_CODES) BrowserNeeded(short, d) else SourceException(short, d)
+                    if (tries429 == -1) break
                 }
             }
+            val detail = "HTTP $lastCode from ${hostOf(url)}\nRequested: $url\nTried: ${agents.joinToString { (ua, s) -> (if (ua == APP_UA) "app" else "browser") + (if (s) "+session" else "") }}\nStored browser session: ${BrowserSession.hasSession(url)}\nPlugin: ${plugin ?: "none"}"
+            if (lastCode == 429 && !needsBrowser(429, lastBody)) throw SourceException(
+                "${hostOf(url)} is rate-limiting requests (HTTP 429). Wait a minute and refresh.", detail)
+            if (needsBrowser(lastCode, lastBody)) throw BrowserNeeded(
+                "${hostOf(url)} refused the app (HTTP $lastCode). Open it in the browser to continue.", detail)
+            throw SourceException("HTTP $lastCode from ${hostOf(url)}", detail)
         }
-        if (lastCode in BROWSER_CODES) throw BrowserNeeded(
-            "${hostOf(url)} refused the app (HTTP $lastCode). Open it in the browser to continue.",
-            "HTTP $lastCode from ${hostOf(url)}\nRequested: $url\nStored browser session: ${BrowserSession.hasSession(url)}\nPlugin: ${plugin ?: "none"}")
-        throw SourceException("HTTP $lastCode from ${hostOf(url)}")
     }
+
+    private val noSessionClient: OkHttpClient by lazy { client.newBuilder().cookieJar(okhttp3.CookieJar.NO_COOKIES).build() }
 
     private fun pluginBlockReason(p: SitePlugin?, body: String): String? {
         val head = body.take(20000)
@@ -86,7 +113,7 @@ class SourceFetcher(
     }
 
     /** Runs the request, retrying on a network error, and turns network failures into readable reasons. */
-    private fun executeWithRetry(req: Request, url: String, ua: String, plugin: SitePlugin?, isLast: Boolean = true): okhttp3.Response? {
+    private fun executeWithRetry(client: OkHttpClient, req: Request, url: String, ua: String, plugin: SitePlugin?, isLast: Boolean = true): okhttp3.Response? {
         var last: IOException? = null
         val tries = 1 + (plugin?.retries ?: 1).coerceIn(0, 4)
         repeat(tries) { attempt ->
@@ -129,6 +156,11 @@ class SourceFetcher(
         try {
             if (YouTube.isYouTubeHost(url)) return resolveYouTube(url)
             requirePluginIfKnown(url)
+            Plugins.forUrl(url)?.takeIf { it.engine == "booru" }?.let { p ->
+                // Image boards: no page load needed (the list may be behind a captcha); refresh says if the browser is needed
+                val tags = BooruEngine.tagsOf(p, url).filterNot { it.startsWith("-") }
+                return ResolvedSource(SourceType.SCRAPE, BooruEngine.sourceUrl(p, url), p.name + if (tags.isNotEmpty()) ": " + tags.joinToString(" ") else "")
+            }
             val page = get(url)
             if (FeedParser.looksLikeFeed(page.body, page.contentType)) {
                 val feed = FeedParser.parse(page.body, page.url)
@@ -185,7 +217,11 @@ class SourceFetcher(
     fun fetchPage(type: SourceType, fetchUrl: String, cursor: String?, knownStudio: (String) -> String? = { null }): FetchResult =
         fetchPageRaw(type, fetchUrl, cursor).let { r ->
             val p = Plugins.forUrl(fetchUrl)
-            if (type == SourceType.SCRAPE && p?.studioLookup != null) r.copy(items = withStudios(p, r.items, knownStudio)) else r
+            val withStudio = if (type == SourceType.SCRAPE && p?.studioLookup != null) r.copy(items = withStudios(p, r.items, knownStudio)) else r
+            // Image sites: every post is a picture unless it says otherwise, and the safety filter always applies
+            if (p != null && (p.isImageSite || p.tagSearch)) withStudio.copy(items = SafetyFilter.filter(withStudio.items).map {
+                if (it.mediaType != null) it else it.copy(mediaType = MediaTypes.fromUrl(it.fileUrl ?: it.link).let { t -> if (t == MediaTypes.VIDEO) t else MediaTypes.IMAGE })
+            }) else withStudio
         }
 
     /**
@@ -215,7 +251,9 @@ class SourceFetcher(
                 val page = get(fetchUrl)
                 FetchResult(FeedParser.parse(page.body, page.url).items, null)
             }
-            SourceType.SCRAPE -> {
+            SourceType.SCRAPE -> Plugins.forUrl(fetchUrl)?.takeIf { it.engine == "booru" }?.let { p ->
+                BooruEngine.page(p, fetchUrl, cursor) { u -> get(u).body }
+            } ?: run {
                 val page = get(cursor ?: fetchUrl)
                 // Some galleries' "next" on the last page points back to the first page; treat that as the end
                 val next = HtmlScanner.nextPageUrl(page.body, page.url)
@@ -235,6 +273,19 @@ class SourceFetcher(
         }
     } catch (e: IOException) {
         throw SourceException("Couldn't reach ${hostOf(cursor?.takeIf { it.startsWith("http") } ?: fetchUrl)}: ${e.message}")
+    }
+
+    /** Tag / word suggestions from a plugin's search.autocomplete (empty when it has none or the call fails). */
+    fun autocomplete(p: SitePlugin, typed: String): List<SiteSearch.Suggestion> {
+        val url = SiteSearch.autocompleteUrl(p, typed) ?: return emptyList()
+        return runCatching { SiteSearch.parseSuggestions(p, get(url).body) }.getOrDefault(emptyList())
+    }
+
+    /** The full picture / clip of an image-board post found through its HTML list (which only has thumbnails). */
+    fun postMedia(link: String): BooruEngine.PostMedia? {
+        val p = Plugins.forUrl(link) ?: return null
+        val page = get(link)
+        return BooruEngine.postMedia(p, page.body, page.url)
     }
 
     /** Loads the details (and any public playable streams) for one video page. */
@@ -353,6 +404,32 @@ class SourceFetcher(
         const val APP_UA = "VideoTracker/1.0 (Android)"
         private val RETRY_CODES = setOf(403, 429, 503)
         private val BROWSER_CODES = setOf(403, 429, 503)
+
+        /** 403/503 mean blocked; 429 is only "open the browser" when the body is a challenge page, otherwise it is rate limiting. */
+        internal fun needsBrowser(code: Int, body: String): Boolean =
+            code == 403 || code == 503 || (code == 429 && body.isNotEmpty() && BrowserSession.looksLikeChallenge(body))
+
+        /** Retry-After in seconds (or an HTTP date), capped at 8 s; 1.5 s when the site sent none. */
+        internal fun retryAfterMs(h: String?): Long? {
+            if (h == null) return 1500
+            h.trim().toLongOrNull()?.let { return if (it <= 8) maxOf(it, 1) * 1000 else 8000 }
+            return runCatching { java.time.ZonedDateTime.parse(h.trim(), java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - System.currentTimeMillis() }
+                .getOrNull()?.coerceIn(1000, 8000) ?: 1500
+        }
+
+        /**
+         * Which agents to try, and whether each carries the stored browser session (its cookies belong to its agent).
+         * A plugin that prefers the app agent keeps it first even when a browser session is stored (some sites answer
+         * 429 to a browser agent from a non-browser client); the browser session is then the fallback, and vice versa.
+         */
+        internal fun agentPlan(base: List<String>, sessionUa: String?, pluginPref: String?): List<Pair<String, Boolean>> {
+            if (sessionUa == null) return base.map { it to false }
+            return when (pluginPref) {
+                "appOnly" -> listOf(APP_UA to false)
+                "app" -> listOf(APP_UA to false, sessionUa to true)
+                else -> listOf(sessionUa to true, APP_UA to false)
+            }
+        }
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

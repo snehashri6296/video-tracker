@@ -26,6 +26,8 @@ data class LayoutPrefs(
     val size: CardSize = CardSize.MEDIUM,
     val hideWatched: Boolean = false,
     val watchedMode: WatchedMode = WatchedMode.AFTER_80,
+    /** Load the next page automatically near the end of the list (image sources always do). */
+    val endlessScroll: Boolean = false,
 )
 
 private val Context.dataStore by preferencesDataStore("settings")
@@ -35,6 +37,7 @@ class Prefs(private val context: Context) {
     private val sizeKey = stringPreferencesKey("card_size")
     private val hideWatchedKey = booleanPreferencesKey("hide_watched")
     private val watchedModeKey = stringPreferencesKey("watched_mode")
+    private val endlessKey = booleanPreferencesKey("endless_scroll")
     private val pruneDaysKey = intPreferencesKey("prune_days")
     private val pruneMaxKey = intPreferencesKey("prune_max")
 
@@ -44,6 +47,7 @@ class Prefs(private val context: Context) {
             size = p[sizeKey]?.let { runCatching { CardSize.valueOf(it) }.getOrNull() } ?: CardSize.MEDIUM,
             hideWatched = p[hideWatchedKey] ?: false,
             watchedMode = p[watchedModeKey]?.let { runCatching { WatchedMode.valueOf(it) }.getOrNull() } ?: WatchedMode.AFTER_80,
+            endlessScroll = p[endlessKey] ?: false,
         )
     }
 
@@ -51,6 +55,7 @@ class Prefs(private val context: Context) {
         context.dataStore.edit {
             it[modeKey] = prefs.mode.name; it[sizeKey] = prefs.size.name
             it[hideWatchedKey] = prefs.hideWatched; it[watchedModeKey] = prefs.watchedMode.name
+            it[endlessKey] = prefs.endlessScroll
         }
     }
 

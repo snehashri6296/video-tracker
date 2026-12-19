@@ -135,6 +135,60 @@ A **RULE** is an object, or an array of rules (the first one that yields a value
 | `htmlScanner` | The app's generic gallery-card scanner, plus the plugin's `cardStudio`, `next` and `details` rules |
 | `gamma` | Sites that render their grid from a public, search-only Algolia key embedded in the page. The `algolia` block holds:<ul><li>`keyRegex` (groups: app id, key), `filterRegex` / `siteRegex` + `siteFilter`, `defaultFilter`</li><li>`host`, `latestIndex`, `detailsIndex`, `clipIdRegex`</li><li>`linkTemplate` (`{origin}`, `{lang}` and any hit field), `keyPrefix`, `imageBase`, `pictureKeys`</li><li>`fields` (hit field names), `streams` (`array`/`url`/`labelField`, or `map`), `downloadMaxHeight`</li></ul> |
 | `rss`, `youtube` | Plain feeds. These are handled without a plugin too. |
+| `booru` | Image boards (Gelbooru 0.2 style, e.g. rule34.xxx). See [Image sites](#image-sites-mediatype-booru-search-settings). |
+
+## Image sites (`mediaType`, `booru`, `search`, `settings`)
+
+Added in app 4.0.
+
+**`"mediaType": "image"`** (top level, default `"video"`) marks an image site. Its sources show a thumbnail-only
+staggered grid. The columns follow Settings > Layout:
+
+- Grid: adaptive by panel size (110 / 160 / 240 dp).
+- List: 3 / 2 / 1 columns.
+- Compact: 5 / 4 / 3 columns.
+
+The next page loads automatically as you scroll. Settings > Layout > Endless scroll turns this on for video sources too.
+Tapping a post opens the full-screen viewer:
+
+- Swipe between posts, and pinch or double-tap to zoom.
+- See the tags; tapping a tag searches for it.
+- Open the post page, share the link, or save the picture to Pictures/VideoTracker.
+
+Each post has its own type, set from its file extension: `image`, `gif` (animated) or `video` (mp4/webm). Clips play in the app's player.
+
+**Safety filter (always on, not configurable).** For image sites and every `booru` / tag-search plugin, the app:
+
+- appends `-loli -shota -lolicon -shotacon -toddlercon -cub -young -child -underage` to every tag query;
+- drops any returned post that has one of the hardcoded underage tags (see `core/SafetyFilter.kt`);
+- removes those tags from autocomplete;
+- never sends them as positive search terms.
+
+No plugin key or setting can turn this off. Apart from this, nothing is filtered.
+
+**`booru` engine.** A source URL is the site's post list, optionally with `tags=` (e.g.
+`https://rule34.xxx/index.php?page=post&s=list&tags=blonde_hair+-sketch`).
+
+- `api` (JSON, preferred):
+  - `url`, `limit`, `pageParam` (page number), `limitParam`, `tagsParam`.
+  - `auth`: a map of query parameter to settings key, e.g. `{"api_key": "api_key", "user_id": "user_id"}`.
+  - `authRequired`: the API is used only when every auth setting is filled in.
+  - Fields read: `id`, `preview_url`, `sample_url`, `file_url`, `tags` (space-separated), `score`, `rating`, `width`, `height`, `created_at`.
+  - The answer can be a bare array or `{"post": [...]}`.
+- `html` (fallback): `items` (CSS of one post), `link`, `image`, and `tagsAttr` (the attribute holding the tags; `score:`/`rating:` words become the info line). Also `idRegex`, `perPage`, and `pageParam` (offset = page × perPage). Page 0 is the stored source URL itself, so a page passed in the in-app browser (captcha) is reused.
+- `post.media` / `post.original`: `css@attr` candidates. They read the picture and original file from a post page when the list only has thumbnails.
+- `postUrl`: a template with `{id}`.
+
+**`search`** (any engine):
+
+- `url`: a template with `{query}`.
+- `mode`: `"text"` or `"tags"`. Tags are space-separated, and `-tag` excludes.
+- `placeholder`
+- `autocomplete`: `{url with {term}, items (JSON path; omit for a bare list), value, label, minChars, max}`.
+
+Sources of the site get a search button. Results load as you scroll, and the overflow menu can **track the search as a source**.
+
+**`settings`**: `[{"key", "label", "help", "secret"}]`. Values the user enters under Plugins > *plugin* > Settings, such as an API key. They are stored only on the phone and are not included in backups.
 
 ## Plugin index (`index.json`)
 

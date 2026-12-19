@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +77,17 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     val streams = remember(d, sniffedStream) { d?.streams.orEmpty() + listOfNotNull(sniffedStream) }
     val player = remember(d, sniffedStream) { if (streams.isEmpty()) null else buildPlayer(context, sniffedStream?.referer ?: d?.pageUrl ?: v?.video?.link, sniffedStream) }
     var playerError by remember(d, sniffedStream) { mutableStateOf<String?>(null) }
+    val resumeKey = d?.pageUrl ?: v?.video?.link ?: ""
+    var rotationLocked by remember { mutableStateOf(false) }
+    var fullscreenByButton by remember { mutableStateOf(false) }
+    val inPip by PlaybackHub.inPip.collectAsStateWithLifecycle()
+    // Rotating to landscape while playing goes fullscreen; back to portrait leaves it (unless the button asked for it)
+    val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
+    LaunchedEffect(orientation, playing) {
+        if (!playing || player == null) return@LaunchedEffect
+        if (orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) fullscreen = true
+        else if (!fullscreenByButton) fullscreen = false
+    }
     fun adopt(found: FoundStream?, label: String) {
         if (found == null) return
         sniffedStream = Stream(found.media, label, referer = found.referer, headers = found.headers, audioUrl = found.audioUrl)
@@ -113,7 +125,13 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
             }
         }
         player?.addListener(listener)
-        onDispose { player?.removeListener(listener); player?.release() }
+        onDispose {
+            player?.removeListener(listener)
+            player?.let { p -> vm.savePosition(resumeKey, p.currentPosition, p.duration) }
+            if (PlaybackHub.player === player) PlaybackHub.player = null
+            runCatching { context.stopService(Intent(context, PlaybackService::class.java)) }
+            player?.release()
+        }
     }
     // "After playing 80%": check progress while the player is active
     LaunchedEffect(player, playing, layout.watchedMode) {
@@ -129,24 +147,36 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
         val p = player ?: return@LaunchedEffect
         val s = streams.getOrNull(streamIndex) ?: return@LaunchedEffect
         if (!playing) return@LaunchedEffect
-        val pos = p.currentPosition
+        var pos = p.currentPosition
+        // Room can resume this coroutine on its own thread; the player may only be touched on the main thread
+        val resumeAt = if (pos <= 0L && resumeKey.isNotEmpty() && com.sneha.videotracker.data.PlayerPrefs.state.value.resume)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { vm.loadPosition(resumeKey) } else null
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+        resumeAt?.let { (saved, dur) ->
+            if (saved > 5_000 && (dur <= 0 || saved < dur - 10_000)) pos = saved
+        }
         val hls = mediaSourceFor(p, s)
         if (hls != null) p.setMediaSource(hls, pos)
         else p.setMediaItem(MediaItem.Builder().setUri(s.url).apply { if (s.isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build(), pos)
         p.prepare()
         p.play()
-    }
-    FullscreenEffect(fullscreen)
-    BackHandler { if (fullscreen) fullscreen = false else onBack() }
-
-    if (fullscreen && player != null) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            PlayerSurface(player, isFullscreen = true) { fullscreen = false }
         }
-        return
+        while (true) { kotlinx.coroutines.delay(5000); if (p.isPlaying) vm.savePosition(resumeKey, p.currentPosition, p.duration) }
     }
+    FullscreenEffect(fullscreen, forceLandscape = fullscreenByButton, rotationLocked = rotationLocked)
+    val toggleFs = { if (fullscreen) { fullscreen = false; fullscreenByButton = false } else { fullscreen = true; fullscreenByButton = true } }
+    BackHandler { if (fullscreen) { fullscreen = false; fullscreenByButton = false; if (orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !rotationLocked) context.findActivity()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT } else onBack() }
 
-    Scaffold(
+    // v4.3.1: the player is composed exactly once, at one fixed place in the tree. Fullscreen and picture-in-picture
+    // only change where that same node is laid out (it is measured to the whole screen and drawn above the details),
+    // so going fullscreen, rotating or toggling CC never re-parents the player or its AndroidView.
+    val pipFull = inPip && player != null
+    val full = pipFull || (fullscreen && player != null && playing)
+    var slot by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var rootCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Box(Modifier.fillMaxSize().onGloballyPositioned { rootCoords = it }) {
+    if (!full) Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(d?.siteName ?: v?.networkName ?: v?.sourceName ?: "Video", maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -162,10 +192,16 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState())) {
             // Player / poster
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black), contentAlignment = Alignment.Center) {
-                if (playing && player != null) {
-                    PlayerSurface(player, isFullscreen = false) { fullscreen = true }
-                } else {
+            // Placeholder: the player itself is laid out over this box (see the single player node below), never inside it
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)
+                .onGloballyPositioned { c ->
+                    val r = rootCoords
+                    if (r != null && r.isAttached && c.isAttached) {
+                        val o = r.localPositionOf(c, androidx.compose.ui.geometry.Offset.Zero)
+                        slot = androidx.compose.ui.geometry.Rect(o.x, o.y, o.x + c.size.width, o.y + c.size.height)
+                    }
+                }, contentAlignment = Alignment.Center) {
+                if (!(playing && player != null)) {
                     AsyncImage(d?.thumbnail ?: v?.video?.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     when {
                         state.loading -> CircularProgressIndicator()
@@ -228,7 +264,7 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 if (v != null) {
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = v.video.watchLater, onClick = { vm.toggleWatchLater(v.video) },
                             leadingIcon = { Icon(AppIcons.WatchLater, null, Modifier.size(18.dp)) }, label = { Text(if (v.video.watchLater) "In watch later" else "Watch later") })
                         FilterChip(selected = v.video.isWatched, onClick = { vm.setWatched(v.video, !v.video.isWatched) },
@@ -267,6 +303,20 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+    // The one player node (inline over the placeholder, or expanded to the screen in fullscreen / PiP)
+    if (playing && player != null) {
+        val p = player!!
+        val m = if (full) Modifier.fillMaxSize().background(Color.Black).then(if (pipFull) Modifier else Modifier.windowInsetsPadding(WindowInsets.displayCutout))
+        else slot?.let { r ->
+            Modifier.offset { androidx.compose.ui.unit.IntOffset(r.left.toInt(), r.top.toInt()) }
+                .size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
+        } ?: Modifier.size(0.dp)
+        Box(m) {
+            VideoPlayer(p, streams.getOrNull(streamIndex), sniffedStream?.referer ?: d?.pageUrl ?: v?.video?.link, full, toggleFs,
+                rotationLocked, { rotationLocked = !rotationLocked }, streams, streamIndex, { streamIndex = it; playing = true }, inPip)
+        }
+    }
     }
 }
 
@@ -307,20 +357,26 @@ fun PlayerSurface(player: ExoPlayer, isFullscreen: Boolean, onToggleFullscreen: 
 }
 
 @Composable
-fun FullscreenEffect(fullscreen: Boolean) {
+fun FullscreenEffect(fullscreen: Boolean, forceLandscape: Boolean = true, rotationLocked: Boolean = false) {
     val activity = LocalContext.current.findActivity() ?: return
-    DisposableEffect(fullscreen) {
+    DisposableEffect(fullscreen, forceLandscape, rotationLocked) {
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        activity.requestedOrientation = when {
+            rotationLocked -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
+            fullscreen && forceLandscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED // follows the sensor (and the phone's auto-rotate setting)
+        }
         if (fullscreen) {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (!rotationLocked) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
+    // Leaving the player screen always releases the orientation
+    DisposableEffect(Unit) { onDispose { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED } }
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -354,6 +410,18 @@ private fun openYouTube(context: Context, id: String) {
 fun buildPlayer(context: Context, pageUrl: String? = null, stream: Stream? = null): ExoPlayer {
     // The site's plugin can turn the Referer/Origin off or add player headers. Cookies and the WebView's
     // user agent are applied per request by playerClient (so a CDN host only gets its own cookies).
+    val (headers, ua) = playerRequestHeaders(pageUrl, stream)
+    val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(SourceFetcher.playerClient(pageUrl))
+        .setUserAgent(ua)
+        .setDefaultRequestProperties(headers)
+    val dataFactory = DefaultDataSource.Factory(context, http)
+    return ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(dataFactory))
+        .build().also { dataFactories[it] = dataFactory }
+}
+
+/** Headers (and User-Agent) the player sends for this page's streams. */
+internal fun playerRequestHeaders(pageUrl: String?, stream: Stream?): Pair<Map<String, String>, String> {
     val plugin = com.sneha.videotracker.core.plugin.Plugins.forUrl(pageUrl)
     val session = com.sneha.videotracker.core.BrowserSession.playbackHeaders(pageUrl)
     // A stream found in a player replays exactly what the browser sent (minus what must be recomputed per request);
@@ -371,13 +439,7 @@ fun buildPlayer(context: Context, pageUrl: String? = null, stream: Stream? = nul
         plugin?.playerHeaders?.let { putAll(it) }
     }
     val ua = headers["User-Agent"] ?: session["User-Agent"] ?: SourceFetcher.BROWSER_UA
-    val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(SourceFetcher.playerClient(pageUrl))
-        .setUserAgent(ua)
-        .setDefaultRequestProperties(headers)
-    val dataFactory = DefaultDataSource.Factory(context, http)
-    return ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(dataFactory))
-        .build().also { dataFactories[it] = dataFactory }
+    return headers to ua
 }
 
 private val NOT_REPLAYED = setOf("host", "content-length", "range", "accept-encoding", "cookie", "connection", "keep-alive", "transfer-encoding", "upgrade", "te")

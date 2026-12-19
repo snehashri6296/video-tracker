@@ -39,6 +39,8 @@ fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: 
     var addPrefill by remember { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
     val openKey by vm.openVideoKey.collectAsStateWithLifecycle()
+    val viewer by vm.viewer.collectAsStateWithLifecycle()
+    val siteSearch by vm.siteSearch.collectAsStateWithLifecycle()
 
     LaunchedEffect(sharedUrl) {
         if (sharedUrl != null) { addPrefill = sharedUrl; showAdd = true; onSharedUrlConsumed() }
@@ -58,6 +60,16 @@ fun VideoTrackerApp(vm: MainViewModel, sharedUrl: String?, onSharedUrlConsumed: 
 
     when {
         openKey != null -> DetailsScreen(vm, onBack = vm::closeVideo)
+        viewer != null -> {
+            val v = viewer!!
+            val groups by vm.groups.collectAsStateWithLifecycle()
+            val canMore by vm.canLoadMore.collectAsStateWithLifecycle()
+            val ss = siteSearch
+            if (v.fromSearch && ss != null) ImageViewerScreen(vm, v, ss.items, ss.next != null, onLoadMore = vm::siteSearchMore, onBack = vm::closeViewer)
+            else ImageViewerScreen(vm, v, groups.flatMap { it.videos }.distinctBy { "${it.video.sourceId}|${it.video.videoKey}" }, canMore,
+                onLoadMore = { vm.loadMore(quiet = true) }, onBack = vm::closeViewer)
+        }
+        siteSearch != null -> SiteSearchScreen(vm, siteSearch!!, snackbar)
         page == Page.SOURCES -> { BackHandler { page = Page.FEED }; SourcesScreen(vm, onBack = { page = Page.FEED }, onAdd = openAdd, snackbar) }
         page == Page.NETWORKS -> { BackHandler { page = Page.FEED }; NetworksScreen(vm, onBack = { page = Page.FEED }) }
         page == Page.DOWNLOADS -> { BackHandler { page = Page.FEED }; DownloadsScreen(vm, onMenu = { page = Page.FEED }) }
@@ -186,6 +198,10 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
     var showFilters by remember { mutableStateOf(false) }
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val layout by vm.layout.collectAsStateWithLifecycle()
+    val searchPlugin by vm.searchPlugin.collectAsStateWithLifecycle()
+    /** Mostly pictures (an image board): thumbnail-only grid, endless scroll, full-screen viewer. */
+    val pictureMode = remember(groups) { val all = groups.flatMap { it.videos }; all.isNotEmpty() && all.count { it.video.isPicture } * 2 > all.size }
+    val endless = pictureMode || layout.endlessScroll
     val network = (section as? Section.Network)?.let { s -> networks.firstOrNull { it.id == s.id } }
 
     Scaffold(
@@ -216,7 +232,8 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
                     }
                 },
                 actions = {
-                    if (section != Section.Home) IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search") }
+                    searchPlugin?.let { p -> if (section != Section.Home) IconButton(onClick = { vm.openSiteSearch(p) }) { Icon(AppIcons.ImageSearch, "Search ${p.name}") } }
+                    if (section != Section.Home) IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Filter loaded items") }
                     IconButton(onClick = { vm.refresh() }) { Icon(Icons.Filled.Refresh, "Refresh") }
                     LayoutMenu(vm, onSettings)
                 },
@@ -256,29 +273,38 @@ private fun FeedScreen(vm: MainViewModel, snackbar: SnackbarHostState, onMenu: (
                 }
             }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
-                VideoCollection(
+                val emptyText = when {
+                    sources.isEmpty() -> "Tap + to add a YouTube channel, RSS feed or website. Then pull down to check for new videos."
+                    search.query.isNotBlank() || search.count > 0 -> "No videos match your search and filters."
+                    section == Section.WatchLater -> "Nothing in watch later. Tap the clock on a video to save it for later."
+                    section == Section.Favorites || (section is Section.Network && tab == 1) -> "No favourites yet. Tap the heart on a video to save it here."
+                    section is Section.Network && chipSources.isEmpty() -> "This network has no sources yet. Add some under Manage networks."
+                    else -> "No videos yet. Pull down to refresh."
+                }
+                val footer: (@Composable () -> Unit)? = if (!canLoadMore) null else ({
+                    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                        if (loadingMore) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                            loadMoreNote?.let { Spacer(Modifier.height(6.dp)); Text(it, style = MaterialTheme.typography.bodySmall) }
+                        }
+                        else OutlinedButton(onClick = { vm.loadMore() }) { Text(if (pictureMode) "Load more" else "Load older videos") }
+                    }
+                })
+                val nearEnd: (() -> Unit)? = if (endless && canLoadMore) ({ vm.loadMore(quiet = true) }) else null
+                if (pictureMode) ImageGrid(
+                    items = groups.flatMap { it.videos }.distinctBy { "${it.video.sourceId}|${it.video.videoKey}" },
+                    layout = layout, empty = emptyText,
+                    onOpen = { v -> vm.openViewer(v, fromSearch = false) },
+                    onNearEnd = nearEnd, footer = footer,
+                ) else VideoCollection(
                     groups = groups,
                     layout = layout,
-                    empty = when {
-                        sources.isEmpty() -> "Tap + to add a YouTube channel, RSS feed or website. Then pull down to check for new videos."
-                        search.query.isNotBlank() || search.count > 0 -> "No videos match your search and filters."
-                        section == Section.WatchLater -> "Nothing in watch later. Tap the clock on a video to save it for later."
-                        section == Section.Favorites || (section is Section.Network && tab == 1) -> "No favourites yet. Tap the heart on a video to save it here."
-                        section is Section.Network && chipSources.isEmpty() -> "This network has no sources yet. Add some under Manage networks."
-                        else -> "No videos yet. Pull down to refresh."
-                    },
-                    onOpen = vm::open,
+                    empty = emptyText,
+                    onOpen = { v -> if (v.video.isPicture) vm.openViewer(v, fromSearch = false) else vm.open(v) },
                     onFavorite = { vm.toggleFavorite(it.video) },
                     onWatchLater = { vm.toggleWatchLater(it.video) },
-                    footer = if (!canLoadMore) null else ({
-                        Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                            if (loadingMore) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator()
-                                loadMoreNote?.let { Spacer(Modifier.height(6.dp)); Text(it, style = MaterialTheme.typography.bodySmall) }
-                            }
-                            else OutlinedButton(onClick = vm::loadMore) { Text("Load older videos") }
-                        }
-                    }),
+                    footer = footer,
+                    onNearEnd = nearEnd,
                 )
             }
         }

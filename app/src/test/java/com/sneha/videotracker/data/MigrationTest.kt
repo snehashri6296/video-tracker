@@ -59,6 +59,35 @@ class MigrationTest {
         assertTrue(v4.video.isFavorite)
         dao.setStudioIfMissing(1, "k1", "Other.com")
         assertEquals("ActorFabxxx", dao.observeVideos().first().single().video.studio)
+        // v5 columns: image-board posts
+        val v5 = dao.observeVideos().first().single().video
+        assertNull(v5.mediaType); assertNull(v5.mediaUrl); assertNull(v5.fileUrl); assertNull(v5.info); assertNull(v5.aspect)
+        assertFalse(v5.isPicture)
+        dao.insertVideos(listOf(VideoEntity(1, "p9", "Post 9", "https://site.test/p/9", "https://site.test/t9.jpg", null, 2, 2, false,
+            mediaType = "image", mediaUrl = "https://site.test/s9.jpg", fileUrl = "https://site.test/o9.png", info = "Score 3", aspect = 0.75f)))
+        val img = dao.observeVideos().first().first { it.video.videoKey == "p9" }.video
+        assertEquals("https://site.test/o9.png", img.fileUrl); assertEquals(0.75f, img.aspect!!, 0.001f); assertTrue(img.isPicture)
+    }
+
+    /** v4.4 database (version 7, with the subtitle queue tables) upgrades to v8: subtitle tables dropped, everything else kept. */
+    @Test fun v7SubtitleTablesDroppedOnUpgrade() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val file = ctx.getDatabasePath("tracker.db").apply { parentFile?.mkdirs(); delete() }
+        val db0 = TrackerDb.create(ctx)
+        runBlocking { db0.dao().insertNetwork(NetworkEntity(name = "Keep me")) }
+        db0.close()
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("CREATE TABLE IF NOT EXISTS `subjobs` (`key` TEXT NOT NULL, `sourceId` INTEGER NOT NULL, `videoKey` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnail` TEXT, `state` TEXT NOT NULL, `engine` TEXT NOT NULL, `translate` INTEGER NOT NULL, `stage` TEXT NOT NULL, `chunksDone` INTEGER NOT NULL, `chunksTotal` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `language` TEXT, `error` TEXT, `etaMs` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`key`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `subcues` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `jobKey` TEXT NOT NULL, `chunk` INTEGER NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `text` TEXT NOT NULL)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_subcues_jobKey` ON `subcues` (`jobKey`)")
+            db.execSQL("INSERT INTO subjobs VALUES ('https://site.test/v/1',1,'1','Video','', 'READY','local:SMALL_Q5',1,'Done',1,1,1000,'Spanish',NULL,0,1,1)")
+            db.version = 7
+        }
+        val db = TrackerDb.create(ctx)
+        assertEquals(listOf("Keep me"), db.dao().observeNetworks().first().map { it.name })
+        val w = db.openHelper.writableDatabase
+        assertEquals(8, w.version)
+        w.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('subjobs','subcues')").use { assertEquals(0, it.count) }
     }
 
     @Test fun studioMatching() {

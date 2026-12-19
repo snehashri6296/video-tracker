@@ -13,8 +13,8 @@ android {
         applicationId = "com.sneha.videotracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "3.9"
+        versionCode = 26
+        versionName = "4.5"
     }
     buildTypes {
         release { isMinifyEnabled = false }
@@ -39,6 +39,8 @@ tasks.withType<Test> {
     systemProperty("url", System.getProperty("url") ?: "")
     systemProperty("details", System.getProperty("details") ?: "")
     systemProperty("capture", System.getProperty("capture") ?: "false")
+    systemProperty("roborazzi.test.record", "true")
+    systemProperty("screenshotDir", rootProject.file("app/screenshots").absolutePath)
     systemProperty("store", System.getProperty("store") ?: "")
     systemProperty("index", System.getProperty("index") ?: "")
     systemProperty("pluginsDir", rootProject.file("plugins").absolutePath)
@@ -63,9 +65,11 @@ dependencies {
     implementation(libs.okhttp.doh)
     implementation(libs.jsoup)
     implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.ui)
+    implementation(libs.media3.session)
     implementation(libs.media3.okhttp)
     implementation(libs.datastore.preferences)
 
@@ -73,4 +77,10 @@ dependencies {
     testImplementation(libs.org.json)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    // Screenshot tests (Robolectric native graphics + Roborazzi), written to app/screenshots
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.33.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.33.0")
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

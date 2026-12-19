@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.sneha.videotracker.BuildConfig
 import com.sneha.videotracker.core.SecureDns
 import com.sneha.videotracker.core.plugin.PluginManager
@@ -57,92 +58,102 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSources: () -> Unit,
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            Group("Appearance")
-            Label("Theme")
-            listOf("system" to "Follow system", "light" to "Light", "dark" to "Dark").forEach { (k, l) -> Radio(l, theme == k) { vm.setTheme(k) } }
-            Label("Layout")
-            LayoutMode.entries.forEach { m -> Radio(m.label, layout.mode == m) { vm.setLayout(layout.copy(mode = m)) } }
-            Label(if (layout.mode == LayoutMode.GRID) "Panel (card) size" else "Panel (thumbnail) size")
-            CardSize.entries.forEach { s -> Radio(s.label, layout.size == s) { vm.setLayout(layout.copy(size = s)) } }
-            Switch("Hide watched videos", null, layout.hideWatched) { vm.setLayout(layout.copy(hideWatched = it)) }
-
-            HorizontalDivider(Modifier.padding(top = 12.dp))
-            Group("Network")
-            Label("Secure DNS")
-            SecureDns.Provider.entries.forEach { p -> Radio(p.label, dns == p) { vm.setSecureDns(p) } }
-            Label("Browser fallback")
-            Text("When a site blocks the app, open it in the browser screen from the source or the refresh message. The page and the site's cookies are reused for later refreshes until the site rejects them.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-            TextButton(onClick = { confirmCookies = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear site cookies") }
-
-            HorizontalDivider(Modifier.padding(top = 4.dp))
-            Group("Sources & plugins")
-            Nav(Icons.Filled.Edit, "Manage networks", onNetworks)
-            Nav(Icons.Filled.Settings, "Manage sources", onSources)
-            Nav(Icons.Filled.Build, "Plugins", onPlugins)
-            Nav(Icons.Filled.ShoppingCart, "Plugin store", onStore)
-            var f by remember(folder) { mutableStateOf(folder) }
-            var k by remember(apiKey) { mutableStateOf(apiKey) }
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Spacer(Modifier.height(4.dp))
-                OutlinedTextField(f, { f = it }, label = { Text("Plugin store Drive folder (link or ID)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text("The folder must be shared as \"Anyone with the link: Viewer\". No sign-in is needed.", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(k, { k = it }, label = { Text("Google API key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row {
-                    TextButton(onClick = { vm.saveStoreSettings(f, k); vm.messages.tryEmit("Plugin store saved") }) { Text("Save store settings") }
-                    TextButton(onClick = { f = PluginManager.DEFAULT_STORE_FOLDER }) { Text("Reset folder") }
+            val playerPrefs by com.sneha.videotracker.data.PlayerPrefs.state.collectAsStateWithLifecycle()
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            fun upd(f: (com.sneha.videotracker.data.PlayerSettings) -> com.sneha.videotracker.data.PlayerSettings) = com.sneha.videotracker.data.PlayerPrefs.update(ctx, f)
+            Section("Sources and plugins", "Networks, sources, plugins, plugin store") {
+                Nav(Icons.Filled.Edit, "Manage networks", onNetworks)
+                Nav(Icons.Filled.Settings, "Manage sources", onSources)
+                Nav(Icons.Filled.Build, "Plugins", onPlugins)
+                Nav(Icons.Filled.ShoppingCart, "Plugin store", onStore)
+                var f by remember(folder) { mutableStateOf(folder) }
+                var k by remember(apiKey) { mutableStateOf(apiKey) }
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(f, { f = it }, label = { Text("Plugin store Drive folder (link or ID)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("The folder must be shared as \"Anyone with the link: Viewer\". No sign-in is needed.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(k, { k = it }, label = { Text("Google API key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row {
+                        TextButton(onClick = { vm.saveStoreSettings(f, k); vm.messages.tryEmit("Plugin store saved") }) { Text("Save store settings") }
+                        TextButton(onClick = { f = PluginManager.DEFAULT_STORE_FOLDER }) { Text("Reset folder") }
+                    }
                 }
+
             }
+            Section("Layout", "Theme, grid or list, card size, endless scroll") {
+                Label("Theme")
+                listOf("system" to "Follow system", "light" to "Light", "dark" to "Dark").forEach { (k, l) -> Radio(l, theme == k) { vm.setTheme(k) } }
+                Label("Layout")
+                LayoutMode.entries.forEach { m -> Radio(m.label, layout.mode == m) { vm.setLayout(layout.copy(mode = m)) } }
+                Label(if (layout.mode == LayoutMode.GRID) "Panel (card) size" else "Panel (thumbnail) size")
+                CardSize.entries.forEach { s -> Radio(s.label, layout.size == s) { vm.setLayout(layout.copy(size = s)) } }
+                Switch("Hide watched videos", null, layout.hideWatched) { vm.setLayout(layout.copy(hideWatched = it)) }
+                Switch("Endless scroll", "Load the next page automatically at the end of the list. Image sources always do this.", layout.endlessScroll) { vm.setLayout(layout.copy(endlessScroll = it)) }
 
-            HorizontalDivider(Modifier.padding(top = 4.dp))
-            Group("Playback & downloads")
-            Label("Mark as watched")
-            WatchedMode.entries.forEach { m -> Radio(m.label, layout.watchedMode == m) { vm.setLayout(layout.copy(watchedMode = m)) } }
-            Switch("Download button", "Direct download of a playable file to Movies/VideoTracker", dlOn) { vm.setDownloadsEnabled(it) }
-            Text("Save video sends the page link to the YTDLnis app (install it separately). It isn't affected by the switch above.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+            Section("Player", "Watched, downloads, background audio, picture-in-picture") {
+                Label("Mark as watched")
+                WatchedMode.entries.forEach { m -> Radio(m.label, layout.watchedMode == m) { vm.setLayout(layout.copy(watchedMode = m)) } }
+                Switch("Download button", "Direct download of a playable file to Movies/VideoTracker", dlOn) { vm.setDownloadsEnabled(it) }
+                Text("Save video sends the page link to the YTDLnis app (install it separately). It isn't affected by the switch above.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
-            HorizontalDivider(Modifier.padding(top = 12.dp))
-            Group("Storage")
-            Text("The app keeps a row for every video it has seen, plus thumbnails and a short-lived browser cache. Favourites, Watch later and downloads are never removed automatically.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            val sizes = storage
-            if (sizes == null) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text("Measuring…")
+                Switch("Background audio", "Keep playing with a media notification when you leave the app", playerPrefs.backgroundAudio) { v -> upd { it.copy(backgroundAudio = v) } }
+                Switch("Resume where I left off", "Start each video from where you stopped it", playerPrefs.resume) { v -> upd { it.copy(resume = v) } }
+                Switch("Picture-in-picture", "Shrink the playing video into a small window when you go home", playerPrefs.pip) { v -> upd { it.copy(pip = v) } }
+
+            }
+            Section("Network", "Secure DNS, browser fallback") {
+                Label("Secure DNS")
+                SecureDns.Provider.entries.forEach { p -> Radio(p.label, dns == p) { vm.setSecureDns(p) } }
+                Label("Browser fallback")
+                Text("When a site blocks the app, open it in the browser screen from the source or the refresh message. The page and the site's cookies are reused for later refreshes until the site rejects them.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                TextButton(onClick = { confirmCookies = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear site cookies") }
+
+            }
+            Section("Storage", "Cache and cleanup") {
+                Text("The app keeps a row for every video it has seen, plus thumbnails and a short-lived browser cache. Favourites, Watch later and downloads are never removed automatically.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                val sizes = storage
+                if (sizes == null) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text("Measuring…")
+                    }
+                } else {
+                    val fmt = com.sneha.videotracker.data.AppStorage::formatSize
+                    listOf(
+                        Triple("Database", sizes.database, "${sizes.videos} video${if (sizes.videos == 1) "" else "s"}"),
+                        Triple("Thumbnails", sizes.thumbnails, "Up to ${fmt(com.sneha.videotracker.data.AppStorage.THUMBNAIL_CACHE_BYTES)}"),
+                        Triple("Page cache", sizes.httpCache, "Up to ${fmt(com.sneha.videotracker.data.AppStorage.HTTP_CACHE_BYTES)}"),
+                        Triple("Browser cache", sizes.browserCache, ""),
+                        Triple("Other", sizes.other, "Plugins, logos, cookies"),
+                    ).forEach { (label, bytes, extra) ->
+                        ListItem(headlineContent = { Text(label) }, trailingContent = { Text(fmt(bytes)) },
+                            supportingContent = if (extra.isNotEmpty()) {{ Text(extra) }} else null)
+                    }
+                    ListItem(headlineContent = { Text("Total") }, trailingContent = { Text(fmt(sizes.total), style = MaterialTheme.typography.titleSmall) })
                 }
-            } else {
-                val fmt = com.sneha.videotracker.data.AppStorage::formatSize
-                listOf(
-                    Triple("Database", sizes.database, "${sizes.videos} video${if (sizes.videos == 1) "" else "s"}"),
-                    Triple("Thumbnails", sizes.thumbnails, "Up to ${fmt(com.sneha.videotracker.data.AppStorage.THUMBNAIL_CACHE_BYTES)}"),
-                    Triple("Page cache", sizes.httpCache, "Up to ${fmt(com.sneha.videotracker.data.AppStorage.HTTP_CACHE_BYTES)}"),
-                    Triple("Browser cache", sizes.browserCache, ""),
-                    Triple("Other", sizes.other, "Plugins, logos, cookies"),
-                ).forEach { (label, bytes, extra) ->
-                    ListItem(headlineContent = { Text(label) }, trailingContent = { Text(fmt(bytes)) },
-                        supportingContent = if (extra.isNotEmpty()) {{ Text(extra) }} else null)
+                Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { vm.clearThumbnails() }) { Text("Clear thumbnails") }
+                    TextButton(onClick = { vm.clearBrowserCache() }) { Text("Clear browser cache") }
                 }
-                ListItem(headlineContent = { Text("Total") }, trailingContent = { Text(fmt(sizes.total), style = MaterialTheme.typography.titleSmall) })
-            }
-            Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { vm.clearThumbnails() }) { Text("Clear thumbnails") }
-                TextButton(onClick = { vm.clearBrowserCache() }) { Text("Clear browser cache") }
-            }
-            TextButton(onClick = { confirmClean = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clean old videos now") }
-            Label("Keep videos for")
-            listOf(14 to "14 days", 30 to "30 days", 60 to "60 days", 90 to "90 days", 180 to "6 months", 365 to "1 year", 0 to "No age limit").forEach { (d, l) ->
-                Radio(l, storagePrefs.pruneDays == d) { vm.setStoragePrefs(storagePrefs.copy(pruneDays = d)) }
-            }
-            Label("At most per source")
-            listOf(100, 250, 500, 1000, 2000, 0).forEach { n ->
-                Radio(if (n == 0) "No cap" else "$n videos", storagePrefs.maxPerSource == n) { vm.setStoragePrefs(storagePrefs.copy(maxPerSource = n)) }
-            }
+                TextButton(onClick = { confirmClean = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clean old videos now") }
+                Label("Keep videos for")
+                listOf(14 to "14 days", 30 to "30 days", 60 to "60 days", 90 to "90 days", 180 to "6 months", 365 to "1 year", 0 to "No age limit").forEach { (d, l) ->
+                    Radio(l, storagePrefs.pruneDays == d) { vm.setStoragePrefs(storagePrefs.copy(pruneDays = d)) }
+                }
+                Label("At most per source")
+                listOf(100, 250, 500, 1000, 2000, 0).forEach { n ->
+                    Radio(if (n == 0) "No cap" else "$n videos", storagePrefs.maxPerSource == n) { vm.setStoragePrefs(storagePrefs.copy(maxPerSource = n)) }
+                }
 
-            HorizontalDivider(Modifier.padding(top = 12.dp))
-            Group("About")
-            ListItem(headlineContent = { Text("Video Tracker ${BuildConfig.VERSION_NAME}") }, supportingContent = { Text("Free software, GPL-3.0") })
+            }
+            Section("About and crash log", "Video Tracker ${BuildConfig.VERSION_NAME}") {
+                ListItem(headlineContent = { Text("Video Tracker ${BuildConfig.VERSION_NAME}") }, supportingContent = { Text("Free software, GPL-3.0") })
+                CrashLogView { vm.messages.tryEmit(it) }
+            }
         }
     }
     if (confirmCookies) AlertDialog(
